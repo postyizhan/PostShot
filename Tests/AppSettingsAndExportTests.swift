@@ -184,6 +184,36 @@ final class AppSettingsAndExportTests: XCTestCase {
     }
 
     @MainActor
+    func testExportDraftOptionsIsolatedFromAppSettings() {
+        let suiteName = "com.postshot.test.exportdraft.\(UUID().uuidString)"
+        let ud = UserDefaults(suiteName: suiteName)!
+        defer { ud.removePersistentDomain(forName: suiteName) }
+
+        let settings = AppSettings(defaults: ud)
+        settings.defaultExportFormat = .heic
+        settings.exportQuality = 0.75
+        settings.targetAlbumName = "驿站截图"
+
+        var draft = ExportDraftOptions(settings: settings)
+        XCTAssertEqual(draft.format, .heic)
+        XCTAssertEqual(draft.quality, 0.75, accuracy: 0.0001)
+        XCTAssertEqual(draft.albumName, "驿站截图")
+        XCTAssertEqual(draft.albumDisplayName, "驿站截图")
+
+        draft.format = .jpeg
+        draft.quality = 0.55
+        draft.albumName = "临时导出相册"
+
+        XCTAssertEqual(settings.defaultExportFormat, .heic)
+        XCTAssertEqual(settings.exportQuality, 0.75, accuracy: 0.0001)
+        XCTAssertEqual(settings.targetAlbumName, "驿站截图")
+
+        draft.albumName = ""
+        XCTAssertEqual(draft.albumDisplayName, "所有照片")
+        XCTAssertEqual(settings.targetAlbumName, "驿站截图")
+    }
+
+    @MainActor
     func testShouldAutoSaveAfterShareBranches() {
         XCTAssertFalse(ExportSheetView.shouldAutoSaveAfterShare(
             saveOnShare: false, completed: true, alreadySaved: false, activityType: .airDrop

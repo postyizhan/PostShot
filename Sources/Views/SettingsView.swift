@@ -20,13 +20,10 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
-                permissionsSection
-                exportDefaultsSection
-                cleanupAndShareSection
-                recordingSection
-                feedbackSection
+                exportAndCleanupSection
+                recordingAndFeedbackSection
                 guidanceSection
-                diagnosticsAndAboutSection
+                permissionsAndAboutSection
             }
             .listStyle(.insetGrouped)
             .navigationTitle("设置")
@@ -55,35 +52,10 @@ struct SettingsView: View {
         .tint(DesignTokens.ink)
     }
 
-    // MARK: - 1. Permissions
+    // MARK: - 1. Export & Cleanup
 
-    private var permissionsSection: some View {
-        Section("权限与访问") {
-            LabeledContent("相册权限") {
-                Text(photoStatusText)
-                    .foregroundStyle(photoStatusColor)
-            }
-
-            Button {
-                guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
-                openURL(url)
-            } label: {
-                HStack {
-                    Text("前往系统设置")
-                    Spacer()
-                    Image(systemName: "arrow.up.forward.app")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            .foregroundStyle(.primary)
-        }
-    }
-
-    // MARK: - 2. Export Defaults
-
-    private var exportDefaultsSection: some View {
-        Section("导出默认设置") {
+    private var exportAndCleanupSection: some View {
+        Section {
             Picker("默认格式", selection: $settings.defaultExportFormat) {
                 ForEach(ExportFormat.allCases) { format in
                     Text(format.displayName).tag(format)
@@ -105,11 +77,27 @@ struct SettingsView: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.tertiary)
                 }
+                .contentShape(Rectangle())
             }
             .foregroundStyle(.primary)
+            .buttonStyle(AppleTactileButtonStyle())
 
             Toggle("自动去除右侧滚动条", isOn: $settings.removeScrollIndicatorByDefault)
                 .tint(DesignTokens.toggleTint)
+
+            Picker("原图清理策略", selection: $settings.originalCleanupPolicy) {
+                ForEach(OriginalCleanupPolicy.allCases) { policy in
+                    Text(policy.displayName).tag(policy)
+                }
+            }
+            .tint(.secondary)
+
+            Toggle("分享后同时保存到相册", isOn: $settings.saveStitchedOnShare)
+                .tint(DesignTokens.toggleTint)
+        } header: {
+            Text("导出与清理")
+        } footer: {
+            Text(settings.originalCleanupPolicy.subtitle)
         }
     }
 
@@ -129,30 +117,10 @@ struct SettingsView: View {
         .padding(.vertical, 2)
     }
 
-    // MARK: - 3. Share & Cleanup
+    // MARK: - 2. Recording & Feedback
 
-    private var cleanupAndShareSection: some View {
+    private var recordingAndFeedbackSection: some View {
         Section {
-            Picker("原图清理策略", selection: $settings.originalCleanupPolicy) {
-                ForEach(OriginalCleanupPolicy.allCases) { policy in
-                    Text(policy.displayName).tag(policy)
-                }
-            }
-            .tint(.secondary)
-
-            Toggle("分享后同时保存到相册", isOn: $settings.saveStitchedOnShare)
-                .tint(DesignTokens.toggleTint)
-        } header: {
-            Text("分享与清理策略")
-        } footer: {
-            Text(settings.originalCleanupPolicy.subtitle)
-        }
-    }
-
-    // MARK: - 4. Recording
-
-    private var recordingSection: some View {
-        Section("滚动录屏设置") {
             Toggle("切出本软件后自动开录", isOn: $bridgeServer.waitForAppSwitch)
                 .tint(DesignTokens.toggleTint)
 
@@ -162,32 +130,23 @@ struct SettingsView: View {
                 }
             }
             .tint(.secondary)
-        }
-    }
 
-    // MARK: - 5. Feedback
-
-    private var feedbackSection: some View {
-        Section {
             Toggle("录屏开录提示音", isOn: $settings.soundEnabled)
                 .tint(DesignTokens.toggleTint)
 
             Toggle("触觉反馈", isOn: $settings.hapticsEnabled)
                 .tint(DesignTokens.toggleTint)
         } header: {
-            Text("交互与反馈")
+            Text("滚动录屏与反馈")
         } footer: {
             Text("切出本软件录制且倒计时结束后，播放轻柔提示音告知可开始滚动；触觉反馈用于裁切刻度与拼接、保存结果提示。")
         }
     }
 
-    // MARK: - 6. Guidance
+    // MARK: - 3. Guidance
 
     private var guidanceSection: some View {
-        Section("引导与教程") {
-            Button("重新查看新手引导") { showOnboarding = true }
-                .foregroundStyle(.primary)
-
+        Section("使用指南") {
             ForEach(TutorialMode.allCases) { mode in
                 Button { tutorialMode = mode } label: {
                     HStack {
@@ -197,16 +156,43 @@ struct SettingsView: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.tertiary)
                     }
+                    .contentShape(Rectangle())
                 }
                 .foregroundStyle(.primary)
+                .buttonStyle(AppleTactileButtonStyle())
             }
+
+            Button("重新查看欢迎介绍") { showOnboarding = true }
+                .foregroundStyle(.primary)
+                .buttonStyle(AppleTactileButtonStyle())
         }
     }
 
-    // MARK: - 7. Diagnostics & About
+    // MARK: - 4. Permissions & About
 
-    private var diagnosticsAndAboutSection: some View {
-        Section("诊断与关于") {
+    private var permissionsAndAboutSection: some View {
+        Section("权限与关于") {
+            LabeledContent("相册权限") {
+                Text(photoStatusText)
+                    .foregroundStyle(photoStatusColor)
+            }
+
+            Button {
+                guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+                openURL(url)
+            } label: {
+                HStack {
+                    Text("前往系统设置")
+                    Spacer()
+                    Image(systemName: "arrow.up.forward.app")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .foregroundStyle(.primary)
+            .buttonStyle(AppleTactileButtonStyle())
+
             NavigationLink("录制连接诊断") {
                 RecordingDiagnosticsView()
             }

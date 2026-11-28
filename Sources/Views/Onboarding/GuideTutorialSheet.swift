@@ -78,6 +78,7 @@ struct GuideTutorialSheet: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("关闭") { dismiss() }
                         .font(.body.weight(.medium))
+                        .buttonStyle(AppleTactileButtonStyle())
                 }
             }
         }
@@ -215,21 +216,21 @@ private struct TutorialPage {
             badgeIcon: "1.circle",
             previewTag: "支持单次最多选取 20 张截图",
             title: "选取连续截图",
-            body: "点击「从相册选图」，从系统相册中按内容或顺序挑出同一页面截取的多张图片。"
+            body: "点击右上角「+」或空白页的「从相册选图」，从系统相册中挑出同一页面截取的多张截图。"
         ),
         TutorialPage(
             icon: "arrow.left.arrow.right.square",
             badgeIcon: "2.circle",
-            previewTag: "底部缩略图条快捷调序",
-            title: "核对顺序与删减",
-            body: "通过缩略图条微调先后顺序或移除多余截图，确保相邻画面存在可识别的重叠区域。"
+            previewTag: "长按拖拽调序 · 替换或删减帧",
+            title: "管理顺序与分段",
+            body: "在预览右上角「…」打开「管理原图」，或在「编辑 → 裁剪 → 分段」中长按拖拽调整顺序、替换或删除异常帧。"
         ),
         TutorialPage(
-            icon: "wand.and.rays",
+            icon: "slider.horizontal.3",
             badgeIcon: "3.circle",
-            previewTag: "边缘对齐 · 接缝微调",
-            title: "一键拼合与微调",
-            body: "自动匹配重叠边界并生成长图，可在审阅页微调接缝位置、保留眉头或一键分享保存。"
+            previewTag: "裁剪 · 打码 · 美化 · 导出",
+            title: "裁剪、标注与导出",
+            body: "可在编辑器内自由裁切首尾、涂抹或自动打码隐私信息、添加圆角阴影美化，并一键拷贝或导出。"
         ),
     ]
 
@@ -239,14 +240,14 @@ private struct TutorialPage {
             badgeIcon: "1.circle",
             previewTag: "按拍摄时间与比例自动分组",
             title: "自动发现连续截图",
-            body: "打开「拼图」主页后，App 会扫描最近截图并把同一连续滚动操作聚合成候选群组。"
+            body: "打开「拼图」标签页后，系统会扫描最近截图并将同一次连续滚动操作自动聚合成群组。"
         ),
         TutorialPage(
             icon: "arrow.triangle.branch",
             badgeIcon: "2.circle",
             previewTag: "自动剔除重复与离群帧",
             title: "还原滚动顺序直接拼",
-            body: "点击任一截图组，系统会自动恢复滚动顺序并过滤无效截图，直接进入长图审阅。"
+            body: "点击任一截图组，自动恢复正确顺序并过滤不衔接画面，直接进入长图预览与编辑。"
         ),
     ]
 
@@ -256,21 +257,21 @@ private struct TutorialPage {
             badgeIcon: "1.circle",
             previewTag: "ReplayKit 屏幕录制扩展",
             title: "启动滚动录屏",
-            body: "点击「滚动录屏」按钮并选择「驿站截图」，倒计时结束后切换至你要截取的应用页面。"
+            body: "切到「录制」标签页点击中央录屏按钮并选择「驿站截图」，倒计时结束后切换到目标应用。"
         ),
         TutorialPage(
             icon: "hand.draw",
             badgeIcon: "2.circle",
             previewTag: "单向匀速向下或向上滑动均可",
-            title: "匀速滑动采集画面",
-            body: "听到提示音或顶部指示变红后，在目标页面单向匀速向下或向上滚动（如翻看聊天记录），避免反复来回滑动，扩展会实时抽帧传回。"
+            title: "单向匀速滑动采集",
+            body: "听到提示音后单向匀速向下或向上滚动页面，避免反复回拉；扩展会实时抽帧传回本机。"
         ),
         TutorialPage(
             icon: "checkmark.rectangle.stack",
             badgeIcon: "3.circle",
             previewTag: "本地回环传输 · 隐私不离机",
-            title: "停录后一键审阅拼接",
-            body: "点击系统状态栏停止录屏并返回驿站截图，确认采集帧列表即可快速拼接高清长图。"
+            title: "停录自动进入编辑",
+            body: "点击系统状态栏停止录屏并切回驿站截图，App 会自动汇总关键帧并进入长图预览与编辑。"
         ),
     ]
 }
