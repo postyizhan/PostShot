@@ -191,7 +191,9 @@ struct EditorCropOptionsDock: View {
 struct EditorMarkupDock: View {
     @Binding var activeTool: EditorTool?
     @Binding var markup: EditorMarkupState
+    var isScanningRedact: Bool = false
     var onAddTextSticker: () -> Void
+    var onRescanAutoRedact: (() -> Void)? = nil
 
     var body: some View {
         if let activeTool {
@@ -204,7 +206,12 @@ struct EditorMarkupDock: View {
     @ViewBuilder
     private func contextualSubBar(for tool: EditorTool) -> some View {
         switch tool {
-        case .redact: RedactSubBar(markup: $markup)
+        case .redact:
+            RedactSubBar(
+                markup: $markup,
+                isScanningRedact: isScanningRedact,
+                onRescanAutoRedact: onRescanAutoRedact
+            )
         case .text: TextSubBar(markup: $markup, onAddTextSticker: onAddTextSticker)
         case .draw: DrawSubBar(markup: $markup)
         }
@@ -229,20 +236,17 @@ struct EditorEditBottomDock: View {
     @Binding var activeMarkupTool: EditorTool?
     @Binding var markup: EditorMarkupState
     var isDrawingToolActive: Bool
+    var isScanningRedact: Bool = false
     var modifiedTabs: Set<EditorPrimaryTab>
     var onAddTextSticker: () -> Void
+    var onRescanAutoRedact: (() -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 8) {
             if editTab == .markup && isDrawingToolActive {
-                Text("单指标注 · 双指滚动")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 5)
-                    .liquidGlass(in: Capsule())
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
+                hintCapsule("单指标注 · 双指滚动")
+            } else if editTab == .markup && activeMarkupTool == .redact && markup.redactMode == .auto && !markup.autoRedactRegions.isEmpty {
+                hintCapsule("点击识别框可切换打码")
             }
 
             contextualBar
@@ -257,6 +261,17 @@ struct EditorEditBottomDock: View {
         }
     }
 
+    private func hintCapsule(_ text: String) -> some View {
+        Text(text)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .liquidGlass(in: Capsule())
+            .allowsHitTesting(false)
+            .transition(.opacity)
+    }
+
     @ViewBuilder
     private var contextualBar: some View {
         switch editTab {
@@ -265,8 +280,14 @@ struct EditorEditBottomDock: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         case .markup:
             if activeMarkupTool != nil {
-                EditorMarkupDock(activeTool: $activeMarkupTool, markup: $markup, onAddTextSticker: onAddTextSticker)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                EditorMarkupDock(
+                    activeTool: $activeMarkupTool,
+                    markup: $markup,
+                    isScanningRedact: isScanningRedact,
+                    onAddTextSticker: onAddTextSticker,
+                    onRescanAutoRedact: onRescanAutoRedact
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         case .beautify:
             EditorBeautifyDock(markup: $markup)

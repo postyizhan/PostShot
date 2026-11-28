@@ -82,11 +82,15 @@ enum MarkupExportRenderer {
         let imageRect = CGRect(x: CGFloat(pad), y: CGFloat(pad), width: CGFloat(baseW), height: CGFloat(baseH))
         let radius = EditorMarkupState.scaledCornerRadius(markup.beautifyCornerRadius, for: imageRect.size)
         let roundedPath = UIBezierPath(roundedRect: imageRect, cornerRadius: radius).cgPath
+        let redactLayers = makeRedactLayers(from: baseImage, markup: markup)
 
         drawShadowIfNeeded(markup, roundedPath: roundedPath, scale: scale, backgroundColor: shadowBg, isDarkBackground: isDarkBg, in: ctx)
         ctx.saveGState(); ctx.addPath(roundedPath); ctx.clip()
         UIImage(cgImage: baseImage).draw(in: imageRect)
-        for stroke in markup.strokes { drawStroke(stroke, in: imageRect, scale: scale, ctx: ctx) }
+        drawRedactions(markup, layers: redactLayers, in: imageRect, scale: scale, ctx: ctx)
+        for stroke in markup.strokes where stroke.redactStyle == nil {
+            drawStroke(stroke, in: imageRect, scale: scale, ctx: ctx)
+        }
         for sticker in markup.stickers { drawSticker(sticker, in: imageRect, scale: scale) }
         ctx.restoreGState()
 
@@ -197,9 +201,80 @@ private extension MarkupExportRenderer {
     }
 }
 
-// MARK: - Stroke & Sticker Drawing
+// MARK: - Redact, Stroke & Sticker Drawing
 
 private extension MarkupExportRenderer {
+
+    struct RedactLayers {
+        let mosaicImage: UIImage?
+        let blurImage: UIImage?
+    }
+
+    static func makeRedactLayers(from baseImage: CGImage, markup: EditorMarkupState) -> RedactLayers {
+        let hasEnabledAuto = markup.autoRedactRegions.contains(where: \.isEnabled)
+        let needsMosaic = (hasEnabledAuto && markup.autoRedactStyle == .mosaic)
+            || markup.strokes.contains { $0.redactStyle == .mosaic }
+        let needsBlur = (hasEnabledAuto && markup.autoRedactStyle == .blur)
+            || markup.strokes.contains { $0.redactStyle == .blur }
+        return RedactLayers(
+            mosaicImage: needsMosaic ? RedactImageProcessor.makePixelatedImage(from: baseImage).map(UIImage.init(cgImage:)) : nil,
+            blurImage: needsBlur ? RedactImageProcessor.makeBlurredImage(from: baseImage).map(UIImage.init(cgImage:)) : nil
+        )
+    }
+
+    static func drawRedactions(
+        _ markup: EditorMarkupState,
+        layers: RedactLayers,
+        in imageRect: CGRect,
+        scale: CGFloat,
+        ctx: CGContext
+    ) {
+        for region in markup.autoRedactRegions where region.isEnabled {
+            let r = region.normalizedRect
+            let rect = CGRect(
+                x: imageRect.minX + r.minX * imageRect.width,
+                y: imageRect.minY + r.minY * imageRect.height,
+                width: max(2, r.width * imageRect.width),
+                height: max(2, r.height * imageRect.height)
+            )
+            let corner = max(3 * scale, min(rect.width, rect.height) * 0.14)
+            let path = UIBezierPath(roundedRect: rect, cornerRadius: corner).cgPath
+            drawRedactedPath(path, style: markup.autoRedactStyle, layers: layers, in: imageRect, ctx: ctx)
+        }
+        for stroke in markup.strokes {
+            guard let redactStyle = stroke.redactStyle, !stroke.points.isEmpty else { continue }
+            let pts = stroke.points.map {
+                CGPoint(x: imageRect.minX + $0.x * imageRect.width, y: imageRect.minY + $0.y * imageRect.height)
+            }
+            let lineWidth = max(1.5, stroke.lineWidthFraction * max(1, imageRect.width))
+            let path = RedactImageProcessor.strokePath(for: pts, lineWidth: lineWidth)
+            drawRedactedPath(path, style: redactStyle, layers: layers, in: imageRect, ctx: ctx)
+        }
+    }
+
+    static func drawRedactedPath(
+        _ path: CGPath,
+        style: ManualRedactStyle,
+        layers: RedactLayers,
+        in imageRect: CGRect,
+        ctx: CGContext
+    ) {
+        ctx.saveGState()
+        ctx.addPath(path)
+        ctx.clip()
+        switch style {
+        case .mosaic:
+            if let mosaicImage = layers.mosaicImage { mosaicImage.draw(in: imageRect) }
+            else { UIColor(white: 0.10, alpha: 1).setFill(); ctx.fill(imageRect) }
+        case .blur:
+            if let blurImage = layers.blurImage { blurImage.draw(in: imageRect) }
+            else { UIColor(white: 0.10, alpha: 1).setFill(); ctx.fill(imageRect) }
+        case .solid:
+            UIColor(white: 0.10, alpha: 1).setFill()
+            ctx.fill(imageRect)
+        }
+        ctx.restoreGState()
+    }
 
     static func drawStroke(_ stroke: MarkupStroke, in imageRect: CGRect, scale: CGFloat, ctx: CGContext) {
         let pts = stroke.points.map {
@@ -209,15 +284,6 @@ private extension MarkupExportRenderer {
 
         let lineWidth = max(1.5, stroke.lineWidthFraction * max(1, imageRect.width))
         let color = UIColor(stroke.color.opacity(stroke.opacity)).cgColor
-
-        if let redactStyle = stroke.redactStyle {
-            if redactStyle == .mosaic {
-                drawMosaic(pts, in: imageRect, ctx: ctx)
-            } else {
-                drawFreehand(pts, lineWidth: lineWidth, color: color, in: ctx)
-            }
-            return
-        }
 
         switch stroke.brushStyle {
         case .pen, .highlighter:
@@ -284,28 +350,6 @@ private extension MarkupExportRenderer {
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
         ctx.strokePath()
-        ctx.restoreGState()
-    }
-
-    static func drawMosaic(_ points: [CGPoint], in imageRect: CGRect, ctx: CGContext) {
-        let cell = max(4, imageRect.width * 0.018)
-        let light = UIColor(white: 0.72, alpha: 0.9).cgColor
-        let dark = UIColor(white: 0.34, alpha: 0.9).cgColor
-        ctx.saveGState()
-        for point in points {
-            let baseCol = Int(floor((point.x - imageRect.minX) / cell))
-            let baseRow = Int(floor((point.y - imageRect.minY) / cell))
-            for dx in -1...1 {
-                for dy in -1...1 {
-                    let col = baseCol + dx
-                    let row = baseRow + dy
-                    let gx = imageRect.minX + CGFloat(col) * cell
-                    let gy = imageRect.minY + CGFloat(row) * cell
-                    ctx.setFillColor(((col + row) & 1 == 0) ? light : dark)
-                    ctx.fill(CGRect(x: gx, y: gy, width: cell, height: cell))
-                }
-            }
-        }
         ctx.restoreGState()
     }
 

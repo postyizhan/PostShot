@@ -42,6 +42,22 @@ final class MarkupExportRendererTests: XCTestCase {
         return makeRGBAImage(pixels: &pixels, width: width, height: height)
     }
 
+    private func makeTexturedBandedImage(width: Int, height: Int, stripeWidth: Int = 2) -> CGImage {
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        for y in 0..<height {
+            let isTop = y < height / 2
+            for x in 0..<width {
+                let isBright = ((x / stripeWidth) % 2) == 0
+                let idx = (y * width + x) * 4
+                pixels[idx] = isTop ? (isBright ? 255 : 0) : 0
+                pixels[idx + 1] = 0
+                pixels[idx + 2] = isTop ? 0 : (isBright ? 255 : 0)
+                pixels[idx + 3] = 255
+            }
+        }
+        return makeRGBAImage(pixels: &pixels, width: width, height: height)
+    }
+
     private func makeRGBAImage(pixels: inout [UInt8], width: Int, height: Int) -> CGImage {
         pixels.withUnsafeMutableBytes { ptr in
             let cs = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -140,7 +156,7 @@ final class MarkupExportRendererTests: XCTestCase {
         XCTAssertEqual(offStroke.b, 255)
     }
 
-    func testArrowRectAndMosaicStrokesRenderExpectedPixels() {
+    func testArrowRectAndSolidRedactStrokesRenderExpectedPixels() {
         let base = makeSolidImage(width: 360, height: 480)
         var markup = plainMarkupState()
         markup.appendStroke(MarkupStroke(
@@ -159,11 +175,11 @@ final class MarkupExportRendererTests: XCTestCase {
         ))
         markup.appendStroke(MarkupStroke(
             points: [CGPoint(x: 0.5, y: 0.8)],
-            color: Color(white: 0.78),
+            color: Color(white: 0.10),
             lineWidthFraction: 22.0 / 360.0,
-            opacity: 0.92,
+            opacity: 1.0,
             brushStyle: .pen,
-            redactStyle: .mosaic
+            redactStyle: .solid
         ))
 
         let output = MarkupExportRenderer.render(baseImage: base, markup: markup)
@@ -175,8 +191,83 @@ final class MarkupExportRendererTests: XCTestCase {
         XCTAssertGreaterThan(rectTopEdge.g, 150)
         XCTAssertLessThan(rectTopEdge.r, 100)
 
-        let mosaicPixel = pixelRGBA(output, x: 180, y: 384)
-        XCTAssertLessThan(mosaicPixel.r, 220)
+        let solidPixel = pixelRGBA(output, x: 180, y: 384)
+        XCTAssertLessThan(solidPixel.r, 40)
+        XCTAssertLessThan(solidPixel.g, 40)
+        XCTAssertLessThan(solidPixel.b, 40)
+    }
+
+    func testTrueMosaicBlurAndAutoRedactRegionsOnTexturedBase() {
+        let base = makeTexturedBandedImage(width: 360, height: 480, stripeWidth: 2)
+        var markup = plainMarkupState()
+
+        // Top half (red stripes): manual mosaic stroke & enabled auto-redact region
+        markup.appendStroke(MarkupStroke(
+            points: [CGPoint(x: 0.2, y: 0.25), CGPoint(x: 0.4, y: 0.25)],
+            color: Color(white: 0.10),
+            lineWidthFraction: 24.0 / 360.0,
+            opacity: 1.0,
+            brushStyle: .pen,
+            redactStyle: .mosaic
+        ))
+        // Bottom half (blue stripes): manual blur stroke
+        markup.appendStroke(MarkupStroke(
+            points: [CGPoint(x: 0.2, y: 0.75), CGPoint(x: 0.4, y: 0.75)],
+            color: Color(white: 0.10),
+            lineWidthFraction: 24.0 / 360.0,
+            opacity: 1.0,
+            brushStyle: .pen,
+            redactStyle: .blur
+        ))
+        markup.autoRedactStyle = .mosaic
+        markup.autoRedactRegions = [
+            AutoRedactRegion(
+                category: .phone,
+                normalizedRect: CGRect(x: 0.65, y: 0.20, width: 0.20, height: 0.10),
+                isEnabled: true,
+                matchedText: "13812345678"
+            ),
+            AutoRedactRegion(
+                category: .amount,
+                normalizedRect: CGRect(x: 0.65, y: 0.70, width: 0.20, height: 0.10),
+                isEnabled: false,
+                matchedText: "¥99"
+            )
+        ]
+
+        XCTAssertTrue(MarkupExportRenderer.needsRendering(for: markup))
+        let output = MarkupExportRenderer.render(baseImage: base, markup: markup)
+
+        // Orientation preserved: top untouched area stays red-striped, bottom untouched area stays blue-striped.
+        let topUntouched = pixelRGBA(output, x: 180, y: 40)
+        XCTAssertGreaterThan(topUntouched.r, 230)
+        XCTAssertLessThan(topUntouched.b, 20)
+
+        let bottomUntouched = pixelRGBA(output, x: 268, y: 360) // inside disabled autoRedactRegion -> unchanged bright blue stripe
+        XCTAssertGreaterThan(bottomUntouched.b, 230)
+        XCTAssertLessThan(bottomUntouched.r, 20)
+        let bottomUntouchedDark = pixelRGBA(output, x: 270, y: 360)
+        XCTAssertLessThan(bottomUntouchedDark.b, 20)
+
+        // Mosaic stroke & enabled auto-redact region in top half smooth red stripes into mid-red (and stay top-down).
+        let mosaicStrokePixel = pixelRGBA(output, x: 108, y: 120)
+        XCTAssertGreaterThan(mosaicStrokePixel.r, 40)
+        XCTAssertLessThan(mosaicStrokePixel.r, 220)
+        XCTAssertLessThan(mosaicStrokePixel.b, 20)
+
+        let autoRedactBright = pixelRGBA(output, x: 268, y: 120)
+        let autoRedactDark = pixelRGBA(output, x: 270, y: 120)
+        XCTAssertGreaterThan(autoRedactBright.r, 40)
+        XCTAssertLessThan(autoRedactBright.r, 220)
+        XCTAssertGreaterThan(autoRedactDark.r, 40)
+        XCTAssertLessThan(autoRedactDark.r, 220)
+        XCTAssertLessThan(autoRedactBright.b, 20)
+
+        // Blur stroke in bottom half smooths blue stripes into mid-blue.
+        let blurStrokePixel = pixelRGBA(output, x: 108, y: 360)
+        XCTAssertGreaterThan(blurStrokePixel.b, 40)
+        XCTAssertLessThan(blurStrokePixel.b, 220)
+        XCTAssertLessThan(blurStrokePixel.r, 20)
     }
 
     func testTextStickerRendersVisiblePixelsAroundCenter() {

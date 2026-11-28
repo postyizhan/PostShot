@@ -80,6 +80,7 @@ struct EditorObserverModifier: ViewModifier {
     let isEditMode: Bool
     let editTab: EditorPrimaryTab
     let cropTab: CropAdjustTab
+    let activeMarkupTool: EditorTool?
     @ObservedObject var model: StitchViewModel
     let markup: EditorMarkupState
     let onEditModeChanged: (Bool) -> Void
@@ -88,17 +89,22 @@ struct EditorObserverModifier: ViewModifier {
     let onImagesChanged: () -> Void
     let onStitchingFinished: (Bool) -> Void
     let onRecordUndo: () -> Void
+    let onAutoRedactContextChanged: () -> Void
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: isEditMode) { onEditModeChanged($0) }
-            .onChange(of: editTab) { if $0 != .crop { onCropDirtyCheck() } }
+            .onChange(of: isEditMode) { onEditModeChanged($0); onAutoRedactContextChanged() }
+            .onChange(of: editTab) { if $0 != .crop { onCropDirtyCheck() }; onAutoRedactContextChanged() }
             .onChange(of: cropTab) { if $0 == .segments { onCropDirtyCheck() } }
+            .onChange(of: activeMarkupTool) { _ in onAutoRedactContextChanged() }
+            .onChange(of: markup.redactMode) { _ in onAutoRedactContextChanged() }
             .onChange(of: model.result?.id) { onResultChanged($0) }
             .onChange(of: model.images.map(\.id)) { _ in onImagesChanged() }
             .onChange(of: model.isStitching) { onStitchingFinished($0) }
             .onChange(of: markup.strokes) { _ in onRecordUndo() }
             .onChange(of: markup.stickers) { _ in onRecordUndo() }
+            .onChange(of: markup.autoRedactRegions) { _ in onRecordUndo() }
+            .onChange(of: markup.autoRedactStyle) { _ in onRecordUndo() }
             .onChange(of: markup.beautifyCornerRadius) { _ in onRecordUndo() }
             .onChange(of: markup.beautifyShadow) { _ in onRecordUndo() }
             .onChange(of: markup.beautifyFrame) { _ in onRecordUndo() }

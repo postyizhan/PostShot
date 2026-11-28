@@ -1,173 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import SwiftUI
 
-/// Single freehand, shape, or manual-redaction stroke stored in normalized (`0...1`) image coordinates.
-struct MarkupStroke: Identifiable, Equatable {
-    let id = UUID()
-    /// Normalized `(0...1)` points relative to the image bounds.
-    var points: [CGPoint]
-    var color: Color
-    /// Stroke width as a fraction of the image width (reference width = 360pt).
-    var lineWidthFraction: CGFloat
-    var opacity: Double
-    var brushStyle: DrawBrushStyle = .pen
-    var redactStyle: ManualRedactStyle? = nil
-}
-
-/// Draggable text annotation stored in normalized (`0...1`) image coordinates.
-struct TextSticker: Identifiable, Equatable {
-    let id = UUID()
-    var text: String
-    /// Normalized `(0...1)` center position relative to the image bounds.
-    var position: CGPoint
-    var color: Color
-    var hasBackground: Bool
-    /// Font size as a fraction of the image width (reference width = 360pt).
-    var fontSizeFraction: CGFloat
-}
-
-enum RedactMode: String, CaseIterable, Equatable {
-    case auto, manual
-
-    var title: String { self == .auto ? "自动打码" : "手动打码" }
-}
-
-enum ManualRedactStyle: String, CaseIterable, Equatable {
-    case mosaic, blur, solid
-
-    var title: String {
-        switch self {
-        case .mosaic: return "马赛克"
-        case .blur: return "模糊"
-        case .solid: return "纯色"
-        }
-    }
-}
-
-enum DrawBrushStyle: String, CaseIterable, Equatable {
-    case pen, highlighter, arrow, rect
-
-    var title: String {
-        switch self {
-        case .pen: return "钢笔"
-        case .highlighter: return "荧光笔"
-        case .arrow: return "箭头"
-        case .rect: return "方框"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .pen: return "pencil.tip"
-        case .highlighter: return "highlighter"
-        case .arrow: return "arrow.up.right"
-        case .rect: return "rectangle"
-        }
-    }
-}
-
-/// Non-destructive markup, redaction, and beautify parameters for the editor.
-struct EditorMarkupState: Equatable {
-    enum AnnotationKind: Equatable { case stroke, sticker }
-
-    enum BeautifyBackground: String, CaseIterable, Equatable, Identifiable {
-        case auto, light, dark
-
-        var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .auto: return "自动"
-            case .light: return "浅色"
-            case .dark: return "深色"
-            }
-        }
-    }
-
-    static let referenceWidth: CGFloat = 360
-
-    var strokes: [MarkupStroke] = []
-    var stickers: [TextSticker] = []
-    var redactMode: RedactMode = .auto
-    var autoRedactTargets: Set<String> = ["头像", "昵称"]
-    var manualRedactStyle: ManualRedactStyle = .mosaic
-    var brushStyle: DrawBrushStyle = .pen
-    var brushColor: Color = .red
-    var brushWidth: CGFloat = 5
-    var textColor: Color = .white
-    var textHasBackground: Bool = true
-    var beautifyCornerRadius: CGFloat = 0
-    var beautifyShadow: Bool = false
-    var beautifyFrame: Bool = false
-    var beautifyBackground: BeautifyBackground = .auto
-
-    private var history: [AnnotationKind] = []
-
-    var hasActiveAnnotations: Bool { !strokes.isEmpty || !stickers.isEmpty }
-
-    /// Computes the corner radius scaled to `canvasSize` relative to `referenceWidth` (360pt),
-    /// clamped to 45% of the shorter edge to match `MarkupExportRenderer`.
-    static func scaledCornerRadius(_ baseRadius: CGFloat, for canvasSize: CGSize) -> CGFloat {
-        guard baseRadius > 0, canvasSize.width > 0, canvasSize.height > 0 else { return 0 }
-        let scale = canvasSize.width / referenceWidth
-        return min(min(canvasSize.width, canvasSize.height) * 0.45, baseRadius * scale)
-    }
-
-    func hasMarkupChanges(comparedTo other: EditorMarkupState) -> Bool {
-        strokes != other.strokes || stickers != other.stickers
-    }
-
-    func hasBeautifyChanges(comparedTo other: EditorMarkupState) -> Bool {
-        beautifyCornerRadius != other.beautifyCornerRadius
-            || beautifyShadow != other.beautifyShadow
-            || beautifyFrame != other.beautifyFrame
-            || beautifyBackground != other.beautifyBackground
-    }
-
-    mutating func appendStroke(_ stroke: MarkupStroke) {
-        strokes.append(stroke)
-        history.append(.stroke)
-    }
-
-    mutating func undoLast() {
-        while let last = history.popLast() {
-            if last == .stroke, !strokes.isEmpty { strokes.removeLast(); return }
-            if last == .sticker, !stickers.isEmpty { stickers.removeLast(); return }
-        }
-        if !strokes.isEmpty { strokes.removeLast() } else if !stickers.isEmpty { stickers.removeLast() }
-    }
-
-    mutating func addSticker(text: String, normalizedCenter: CGPoint) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let clamped = CGPoint(
-            x: min(0.94, max(0.06, normalizedCenter.x)),
-            y: min(0.94, max(0.06, normalizedCenter.y))
-        )
-        let sticker = TextSticker(
-            text: trimmed,
-            position: clamped,
-            color: textColor,
-            hasBackground: textHasBackground,
-            fontSizeFraction: 16.0 / Self.referenceWidth
-        )
-        stickers.append(sticker)
-        history.append(.sticker)
-    }
-
-    mutating func updateSticker(id: UUID, text: String, color: Color, hasBackground: Bool) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let index = stickers.firstIndex(where: { $0.id == id }) else { return }
-        stickers[index].text = trimmed
-        stickers[index].color = color
-        stickers[index].hasBackground = hasBackground
-    }
-}
-
 /// Interactive overlay bound directly to the stitched image in normalized (`0...1`) coordinates.
 struct EditorMarkupOverlay: View {
     let activeTool: EditorTool?
     var isInteractive: Bool = true
     var cancelToken: Int = 0
+    var mosaicPreviewImage: UIImage? = nil
+    var blurPreviewImage: UIImage? = nil
     @Binding var markup: EditorMarkupState
     var onTapSticker: ((TextSticker) -> Void)? = nil
 
@@ -175,6 +15,10 @@ struct EditorMarkupOverlay: View {
 
     private var isDrawingToolActive: Bool {
         isInteractive && (activeTool == .draw || (activeTool == .redact && markup.redactMode == .manual))
+    }
+
+    private var showAutoRedactCandidates: Bool {
+        isInteractive && activeTool == .redact && markup.redactMode == .auto
     }
 
     var body: some View {
@@ -193,6 +37,11 @@ struct EditorMarkupOverlay: View {
                     },
                     onCancelled: { activeStroke = nil }
                 )
+                if showAutoRedactCandidates {
+                    ForEach($markup.autoRedactRegions) { $region in
+                        AutoRedactCandidateBoxView(region: $region, canvasSize: geo.size)
+                    }
+                }
                 ForEach($markup.stickers) { $sticker in
                     DraggableStickerView(
                         sticker: $sticker,
@@ -210,8 +59,21 @@ struct EditorMarkupOverlay: View {
 
     private var strokeCanvas: some View {
         Canvas { context, size in
-            for stroke in markup.strokes { drawStroke(stroke, size: size, in: &context) }
-            if let current = activeStroke { drawStroke(current, size: size, in: &context) }
+            for region in markup.autoRedactRegions where region.isEnabled {
+                drawAutoRedactRegion(region, style: markup.autoRedactStyle, size: size, in: &context)
+            }
+            for stroke in markup.strokes where stroke.redactStyle != nil {
+                drawStroke(stroke, size: size, in: &context)
+            }
+            if let current = activeStroke, current.redactStyle != nil {
+                drawStroke(current, size: size, in: &context)
+            }
+            for stroke in markup.strokes where stroke.redactStyle == nil {
+                drawStroke(stroke, size: size, in: &context)
+            }
+            if let current = activeStroke, current.redactStyle == nil {
+                drawStroke(current, size: size, in: &context)
+            }
         }
         .allowsHitTesting(false)
     }
@@ -219,20 +81,23 @@ struct EditorMarkupOverlay: View {
     private func makeInitialStroke(at point: CGPoint) -> MarkupStroke {
         let ref = EditorMarkupState.referenceWidth
         if activeTool == .redact {
-            let color: Color = markup.manualRedactStyle == .mosaic ? Color(white: 0.78)
-                : (markup.manualRedactStyle == .blur ? .white : .black)
-            let opacity: Double = markup.manualRedactStyle == .mosaic ? 0.92
-                : (markup.manualRedactStyle == .blur ? 0.45 : 0.96)
             return MarkupStroke(
-                points: [point], color: color, lineWidthFraction: 22 / ref,
-                opacity: opacity, brushStyle: .pen, redactStyle: markup.manualRedactStyle
+                points: [point],
+                color: Color(white: 0.10),
+                lineWidthFraction: 22 / ref,
+                opacity: 1.0,
+                brushStyle: .pen,
+                redactStyle: markup.manualRedactStyle
             )
         }
         let isHighlighter = markup.brushStyle == .highlighter
         let widthPt = isHighlighter ? max(14, markup.brushWidth * 2.4) : markup.brushWidth
         return MarkupStroke(
-            points: [point], color: markup.brushColor, lineWidthFraction: widthPt / ref,
-            opacity: isHighlighter ? 0.38 : 1.0, brushStyle: markup.brushStyle
+            points: [point],
+            color: markup.brushColor,
+            lineWidthFraction: widthPt / ref,
+            opacity: isHighlighter ? 0.38 : 1.0,
+            brushStyle: markup.brushStyle
         )
     }
 }
@@ -244,18 +109,84 @@ private extension EditorMarkupOverlay {
         CGPoint(x: point.x * size.width, y: point.y * size.height)
     }
 
+    func drawAutoRedactRegion(
+        _ region: AutoRedactRegion,
+        style: ManualRedactStyle,
+        size: CGSize,
+        in context: inout GraphicsContext
+    ) {
+        let r = region.normalizedRect
+        let rect = CGRect(
+            x: r.minX * size.width,
+            y: r.minY * size.height,
+            width: max(2, r.width * size.width),
+            height: max(2, r.height * size.height)
+        )
+        let cornerRadius = max(3, min(rect.width, rect.height) * 0.14)
+        drawRedactedPath(Path(roundedRect: rect, cornerRadius: cornerRadius), style: style, size: size, in: &context)
+    }
+
     func drawStroke(_ stroke: MarkupStroke, size: CGSize, in context: inout GraphicsContext) {
         let pts = stroke.points.map { denormalize($0, in: size) }
         guard let first = pts.first else { return }
         let lineWidth = max(1.5, stroke.lineWidthFraction * max(1, size.width))
         if let redactStyle = stroke.redactStyle {
-            drawRedact(pts, style: redactStyle, lineWidth: lineWidth, stroke: stroke, size: size, in: &context)
+            let cgPath = RedactImageProcessor.strokePath(for: pts, lineWidth: lineWidth)
+            drawRedactedPath(Path(cgPath), style: redactStyle, size: size, in: &context)
             return
         }
         switch stroke.brushStyle {
         case .pen, .highlighter: drawFreehand(pts, start: first, lineWidth: lineWidth, stroke: stroke, in: &context)
         case .arrow: drawArrow(pts, start: first, lineWidth: lineWidth, stroke: stroke, in: &context)
         case .rect: drawRect(pts, start: first, lineWidth: lineWidth, stroke: stroke, in: &context)
+        }
+    }
+
+    func drawRedactedPath(
+        _ path: Path,
+        style: ManualRedactStyle,
+        size: CGSize,
+        in context: inout GraphicsContext
+    ) {
+        let canvasRect = CGRect(origin: .zero, size: size)
+        switch style {
+        case .solid:
+            context.fill(path, with: .color(Color(white: 0.10)))
+        case .mosaic:
+            if let mosaicPreviewImage {
+                context.drawLayer { layer in
+                    layer.clip(to: path)
+                    layer.draw(Image(uiImage: mosaicPreviewImage), in: canvasRect)
+                }
+            } else {
+                drawCheckerboardFallback(clippedTo: path, size: size, in: &context)
+            }
+        case .blur:
+            if let blurPreviewImage {
+                context.drawLayer { layer in
+                    layer.clip(to: path)
+                    layer.draw(Image(uiImage: blurPreviewImage), in: canvasRect)
+                }
+            } else {
+                context.fill(path, with: .color(Color(white: 0.85, opacity: 0.55)))
+            }
+        }
+    }
+
+    func drawCheckerboardFallback(clippedTo path: Path, size: CGSize, in context: inout GraphicsContext) {
+        let bounds = path.boundingRect
+        let cell = max(4, size.width * 0.018)
+        let startCol = Int(floor(bounds.minX / cell)), endCol = Int(ceil(bounds.maxX / cell))
+        let startRow = Int(floor(bounds.minY / cell)), endRow = Int(ceil(bounds.maxY / cell))
+        context.drawLayer { layer in
+            layer.clip(to: path)
+            for row in startRow...endRow {
+                for col in startCol...endCol {
+                    let shade = ((col + row) & 1 == 0) ? Color(white: 0.72) : Color(white: 0.36)
+                    let rect = CGRect(x: CGFloat(col) * cell, y: CGFloat(row) * cell, width: cell, height: cell)
+                    layer.fill(Path(rect), with: .color(shade))
+                }
+            }
         }
     }
 
@@ -296,32 +227,58 @@ private extension EditorMarkupOverlay {
         let style = StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
         context.stroke(Path(roundedRect: rect, cornerRadius: 4), with: .color(stroke.color.opacity(stroke.opacity)), style: style)
     }
-
-    func drawRedact(
-        _ points: [CGPoint], style: ManualRedactStyle, lineWidth: CGFloat,
-        stroke: MarkupStroke, size: CGSize, in context: inout GraphicsContext
-    ) {
-        guard let first = points.first else { return }
-        guard style == .mosaic else {
-            drawFreehand(points, start: first, lineWidth: lineWidth, stroke: stroke, in: &context)
-            return
-        }
-        let cell = max(4, size.width * 0.018)
-        for point in points {
-            let sx = floor(point.x / cell) * cell, sy = floor(point.y / cell) * cell
-            for dx in [-cell, 0, cell] {
-                for dy in [-cell, 0, cell] {
-                    let gx = sx + dx, gy = sy + dy
-                    let shade = ((Int(gx / cell) + Int(gy / cell)) % 2 == 0)
-                        ? Color(white: 0.72, opacity: 0.9) : Color(white: 0.34, opacity: 0.9)
-                    context.fill(Path(CGRect(x: gx, y: gy, width: cell, height: cell)), with: .color(shade))
-                }
-            }
-        }
-    }
 }
 
 // MARK: - Subviews
+
+private struct AutoRedactCandidateBoxView: View {
+    @Binding var region: AutoRedactRegion
+    let canvasSize: CGSize
+
+    var body: some View {
+        let r = region.normalizedRect
+        let boxW = max(12, r.width * canvasSize.width)
+        let boxH = max(12, r.height * canvasSize.height)
+        let centerX = (r.minX + r.width * 0.5) * canvasSize.width
+        let centerY = (r.minY + r.height * 0.5) * canvasSize.height
+        let radius = max(3, min(boxW, boxH) * 0.14)
+
+        Button {
+            region.isEnabled.toggle()
+        } label: {
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(
+                        region.isEnabled ? Color.accentColor : Color.secondary.opacity(0.65),
+                        style: region.isEnabled
+                            ? StrokeStyle(lineWidth: 1.6)
+                            : StrokeStyle(lineWidth: 1.2, dash: [4, 3])
+                    )
+                    .frame(width: boxW, height: boxH)
+
+                Text(region.category.title)
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(region.isEnabled ? .white : .secondary)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1.5)
+                    .background(
+                        region.isEnabled ? Color.accentColor : Color(.systemBackground).opacity(0.85),
+                        in: Capsule()
+                    )
+                    .overlay(
+                        Capsule().strokeBorder(region.isEnabled ? .clear : Color.secondary.opacity(0.45), lineWidth: 0.75)
+                    )
+                    .offset(x: 2, y: -10)
+            }
+            .frame(width: max(36, boxW), height: max(36, boxH))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .position(x: centerX, y: centerY)
+        .accessibilityLabel("\(region.category.title)敏感区域")
+        .accessibilityValue(region.isEnabled ? "已打码" : "未打码")
+    }
+}
 
 private struct DraggableStickerView: View {
     @Binding var sticker: TextSticker

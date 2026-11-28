@@ -68,87 +68,6 @@ struct CropModeGlassPill<Value: Hashable>: View {
 
 // MARK: - Markup & Beautify Sub-Bars
 
-struct RedactSubBar: View {
-    @Binding var markup: EditorMarkupState
-    private let autoTargets = ["头像", "昵称", "手机号", "金额"]
-
-    var body: some View {
-        HStack(spacing: 6) {
-            RedactModeToggle(selection: $markup.redactMode)
-            Menu { redactMenuContent } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 34, height: 34)
-                    .background(Color.primary.opacity(0.08), in: Circle())
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Circle())
-            }
-            .accessibilityLabel("打码选项")
-
-            Text(markup.redactMode == .auto ? "\(markup.autoRedactTargets.count)项" : markup.manualRedactStyle.title)
-                .font(.caption.weight(.semibold).monospacedDigit())
-                .foregroundStyle(markup.redactMode == .auto ? Color.primary : Color.secondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Color.primary.opacity(markup.redactMode == .auto ? 0.10 : 0.08), in: Capsule())
-                .lineLimit(1)
-        }
-    }
-
-    @ViewBuilder
-    private var redactMenuContent: some View {
-        if markup.redactMode == .auto {
-            ForEach(autoTargets, id: \.self) { target in
-                Button { toggleAutoTarget(target) } label: {
-                    if markup.autoRedactTargets.contains(target) {
-                        Label(target, systemImage: "checkmark")
-                    } else { Text(target) }
-                }
-            }
-        } else {
-            ForEach(ManualRedactStyle.allCases, id: \.self) { style in
-                Button { markup.manualRedactStyle = style } label: {
-                    if markup.manualRedactStyle == style {
-                        Label(style.title, systemImage: "checkmark")
-                    } else { Text(style.title) }
-                }
-            }
-        }
-    }
-
-    private func toggleAutoTarget(_ target: String) {
-        if markup.autoRedactTargets.contains(target) { markup.autoRedactTargets.remove(target) }
-        else { markup.autoRedactTargets.insert(target) }
-    }
-}
-
-private struct RedactModeToggle: View {
-    @Binding var selection: RedactMode
-
-    var body: some View {
-        HStack(spacing: 2) {
-            modeButton(.auto, title: "自动")
-            modeButton(.manual, title: "手动")
-        }
-        .padding(3)
-        .background(Color.primary.opacity(0.08), in: Capsule())
-    }
-
-    private func modeButton(_ mode: RedactMode, title: String) -> some View {
-        let isSelected = selection == mode
-        return Button { selection = mode } label: {
-            Text(title).font(.caption.weight(.semibold)).lineLimit(1)
-                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(isSelected ? Color.primary.opacity(0.12) : Color.clear, in: Capsule())
-                .frame(minHeight: 44)
-                .contentShape(Capsule())
-        }
-        .buttonStyle(AppleTactileButtonStyle())
-    }
-}
-
 struct TextSubBar: View {
     @Binding var markup: EditorMarkupState
     let onAddTextSticker: () -> Void
@@ -217,20 +136,21 @@ struct DrawSubBar: View {
 
             BrushWidthChips(brushWidth: $markup.brushWidth)
 
+            let hasDrawStrokes = markup.strokes.contains { $0.redactStyle == nil }
             Button { showClearConfirm = true } label: {
                 Image(systemName: "trash")
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(markup.strokes.isEmpty ? Color.secondary.opacity(0.45) : Color.primary)
+                    .foregroundStyle(hasDrawStrokes ? Color.primary : Color.secondary.opacity(0.45))
                     .frame(width: 34, height: 34)
                     .background(Color.primary.opacity(0.08), in: Circle())
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Circle())
             }
             .buttonStyle(AppleTactileButtonStyle())
-            .disabled(markup.strokes.isEmpty)
+            .disabled(!hasDrawStrokes)
             .accessibilityLabel("清空画笔")
-            .confirmationDialog("清空所有笔画？", isPresented: $showClearConfirm, titleVisibility: .visible) {
-                Button("清空笔画", role: .destructive) { markup.strokes.removeAll() }
+            .confirmationDialog("清空所有画笔？", isPresented: $showClearConfirm, titleVisibility: .visible) {
+                Button("清空画笔", role: .destructive) { markup.strokes.removeAll { $0.redactStyle == nil } }
                 Button("取消", role: .cancel) {}
             }
         }
