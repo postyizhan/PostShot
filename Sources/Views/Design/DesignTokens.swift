@@ -35,13 +35,17 @@ enum DesignTokens {
 
 /// Standardized Apple-style spring and easing curves.
 enum AppleMotion {
-    static let snappy: Animation = .spring(response: 0.30, dampingFraction: 0.85)
-    static let smooth: Animation = .spring(response: 0.42, dampingFraction: 0.88)
-    static let gentle: Animation = .easeInOut(duration: 0.24)
+    /// Critically damped snappy spring with zero overshoot for UI switches and state toggles.
+    static let snappy: Animation = .spring(response: 0.30, dampingFraction: 1.0)
+    /// Critically damped smooth spring for layout and panel transitions.
+    static let smooth: Animation = .spring(response: 0.40, dampingFraction: 1.0)
+    /// Slightly underdamped spring reserved for gesture and flick momentum release.
+    static let momentum: Animation = .spring(response: 0.36, dampingFraction: 0.82)
+    static let gentle: Animation = .easeInOut(duration: 0.22)
 
-    /// Returns `nil` when Reduce Motion is enabled so transitions stay comfortable.
+    /// Returns a subtle fade when Reduce Motion is enabled so transitions settle gently without snapping.
     static func animation(_ base: Animation, reduceMotion: Bool) -> Animation? {
-        reduceMotion ? nil : base
+        reduceMotion ? .easeInOut(duration: 0.18) : base
     }
 }
 

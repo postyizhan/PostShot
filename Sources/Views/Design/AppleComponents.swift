@@ -2,64 +2,87 @@
 import SwiftUI
 import UIKit
 
-// MARK: - Circle Icon Buttons
+// MARK: - Press Feedback & Circle Icon Buttons
 
-private struct CirclePressButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        CirclePressButtonBody(configuration: configuration)
-    }
+private struct PressFeedbackBody<Label: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
+    let label: Label
+    let isPressed: Bool
+    let pressedScale: CGFloat
+    let pressedOpacity: Double
 
-    private struct CirclePressButtonBody: View {
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
-        @Environment(\.isEnabled) private var isEnabled
-        let configuration: Configuration
-
-        var body: some View {
-            configuration.label
-                .scaleEffect(configuration.isPressed ? 0.92 : 1)
-                .opacity(isEnabled ? (configuration.isPressed ? 0.86 : 1) : 0.45)
-                .animation(AppleMotion.animation(AppleMotion.snappy, reduceMotion: reduceMotion), value: configuration.isPressed)
-        }
+    var body: some View {
+        label
+            .scaleEffect(isPressed ? pressedScale : 1)
+            .opacity(isEnabled ? (isPressed ? pressedOpacity : 1) : 0.45)
+            .animation(AppleMotion.animation(AppleMotion.snappy, reduceMotion: reduceMotion), value: isPressed)
     }
 }
 
-/// Translucent dark-glass circular button for dark preview and review toolbars.
+private struct CirclePressButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        PressFeedbackBody(
+            label: configuration.label,
+            isPressed: configuration.isPressed,
+            pressedScale: 0.92,
+            pressedOpacity: 0.86
+        )
+    }
+}
+
+/// Instant pointer-down tactile feedback style for compact interactive controls.
+struct AppleTactileButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        PressFeedbackBody(
+            label: configuration.label,
+            isPressed: configuration.isPressed,
+            pressedScale: 0.96,
+            pressedOpacity: 0.84
+        )
+    }
+}
+
+/// Subtle press feedback style for interactive cards and list tiles.
+struct AppleCardPressButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        PressFeedbackBody(
+            label: configuration.label,
+            isPressed: configuration.isPressed,
+            pressedScale: 0.98,
+            pressedOpacity: 0.92
+        )
+    }
+}
+
+/// Translucent glass circular button for dark preview and review toolbars.
 struct GlassCircleButton: View {
     private let systemImage: String
     private let accessibilityLabel: String
     private let tint: Color
     private let size: CGFloat
+    private let glassTint: Color?
     private let action: () -> Void
 
     init(
         systemImage: String, accessibilityLabel: String,
-        tint: Color = .white, size: CGFloat = 36, action: @escaping () -> Void
+        tint: Color = .white, size: CGFloat = 44, glassTint: Color? = nil, action: @escaping () -> Void
     ) {
         self.systemImage = systemImage
         self.accessibilityLabel = accessibilityLabel
         self.tint = tint
         self.size = size
+        self.glassTint = glassTint
         self.action = action
     }
 
     var body: some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: size * 0.44, weight: .semibold))
+                .font(.system(size: size * 0.41, weight: .semibold))
                 .foregroundStyle(tint)
                 .frame(width: size, height: size)
-                .background(ZStack {
-                    Circle().fill(Color(white: 0.22, opacity: 0.55))
-                    Circle().fill(.ultraThinMaterial)
-                })
-                .overlay(Circle().strokeBorder(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.22), Color.white.opacity(0.05)],
-                        startPoint: .top, endPoint: .bottom
-                    ),
-                    lineWidth: 1
-                ))
-                .shadow(color: Color.black.opacity(0.28), radius: 8, y: 3)
+                .liquidGlass(in: Circle(), interactive: true, tint: glassTint)
                 .contentShape(Circle())
         }
         .buttonStyle(CirclePressButtonStyle())
@@ -164,7 +187,7 @@ struct ApplePrimaryButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(.system(size: 17, weight: .semibold))
+                .font(.body.weight(.semibold))
                 .foregroundStyle(DesignTokens.onInk)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 15).padding(.horizontal, 20)
@@ -190,7 +213,7 @@ struct AppleSecondaryButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(.system(size: 17, weight: .semibold))
+                .font(.body.weight(.semibold))
                 .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 15).padding(.horizontal, 20)
@@ -217,7 +240,7 @@ struct AppleGhostButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(.system(size: 17, weight: .medium))
+                .font(.body.weight(.medium))
                 .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 13).padding(.horizontal, 20)
@@ -242,9 +265,7 @@ struct AppleToastBanner: View {
             Text(message).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
-        .shadow(color: Color.black.opacity(0.14), radius: 12, y: 4)
+        .liquidGlass(in: Capsule())
     }
 }
 

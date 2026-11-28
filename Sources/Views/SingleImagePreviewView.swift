@@ -11,6 +11,7 @@ struct SingleImagePreviewView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var currentIndex: Int
+    @State private var showDeleteConfirm = false
 
     init(initialIndex: Int, images: [SelectedImage], onDelete: ((Int) -> Void)? = nil) {
         self.initialIndex = initialIndex
@@ -47,6 +48,10 @@ struct SingleImagePreviewView: View {
                 currentIndex = count - 1
             }
         }
+        .confirmationDialog("删除这张截图？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+            Button("删除截图", role: .destructive) { performDelete() }
+            Button("取消", role: .cancel) {}
+        }
     }
 
     // MARK: - Overlay
@@ -66,16 +71,7 @@ struct SingleImagePreviewView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 7)
-                    .background(
-                        ZStack {
-                            Capsule().fill(Color(white: 0.22, opacity: 0.55))
-                            Capsule().fill(.ultraThinMaterial)
-                        }
-                    )
-                    .overlay(
-                        Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
-                    )
-                    .shadow(color: Color.black.opacity(0.28), radius: 8, y: 3)
+                    .liquidGlass(in: Capsule())
             }
 
             Spacer()
@@ -84,11 +80,12 @@ struct SingleImagePreviewView: View {
                 GlassCircleButton(
                     systemImage: "trash",
                     accessibilityLabel: "删除此图片",
-                    tint: .red,
-                    action: confirmDelete
-                )
+                    tint: .red
+                ) {
+                    showDeleteConfirm = true
+                }
             } else {
-                Color.clear.frame(width: 36, height: 36)
+                Color.clear.frame(width: 44, height: 44)
             }
         }
         .padding(.horizontal, 16)
@@ -107,7 +104,7 @@ struct SingleImagePreviewView: View {
         item.cgImage.width > 1 ? UIImage(cgImage: item.cgImage) : item.thumbnail
     }
 
-    private func confirmDelete() {
+    private func performDelete() {
         guard images.indices.contains(currentIndex) else { return }
         let idx = currentIndex
         onDelete?(idx)
