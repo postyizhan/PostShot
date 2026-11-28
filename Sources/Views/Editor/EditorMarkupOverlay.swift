@@ -26,13 +26,13 @@ struct TextSticker: Identifiable, Equatable {
     var fontSizeFraction: CGFloat
 }
 
-enum RedactMode: String, CaseIterable {
+enum RedactMode: String, CaseIterable, Equatable {
     case auto, manual
 
     var title: String { self == .auto ? "自动打码" : "手动打码" }
 }
 
-enum ManualRedactStyle: String, CaseIterable {
+enum ManualRedactStyle: String, CaseIterable, Equatable {
     case mosaic, blur, solid
 
     var title: String {
@@ -44,7 +44,7 @@ enum ManualRedactStyle: String, CaseIterable {
     }
 }
 
-enum DrawBrushStyle: String, CaseIterable {
+enum DrawBrushStyle: String, CaseIterable, Equatable {
     case pen, highlighter, arrow, rect
 
     var title: String {
@@ -67,8 +67,21 @@ enum DrawBrushStyle: String, CaseIterable {
 }
 
 /// Non-destructive markup, redaction, and beautify parameters for the editor.
-struct EditorMarkupState {
-    enum AnnotationKind { case stroke, sticker }
+struct EditorMarkupState: Equatable {
+    enum AnnotationKind: Equatable { case stroke, sticker }
+
+    enum BeautifyBackground: String, CaseIterable, Equatable, Identifiable {
+        case auto, light, dark
+
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .auto: return "自动"
+            case .light: return "浅色"
+            case .dark: return "深色"
+            }
+        }
+    }
 
     static let referenceWidth: CGFloat = 360
 
@@ -85,6 +98,7 @@ struct EditorMarkupState {
     var beautifyCornerRadius: CGFloat = 0
     var beautifyShadow: Bool = false
     var beautifyFrame: Bool = false
+    var beautifyBackground: BeautifyBackground = .auto
 
     private var history: [AnnotationKind] = []
 
@@ -106,6 +120,7 @@ struct EditorMarkupState {
         beautifyCornerRadius != other.beautifyCornerRadius
             || beautifyShadow != other.beautifyShadow
             || beautifyFrame != other.beautifyFrame
+            || beautifyBackground != other.beautifyBackground
     }
 
     mutating func appendStroke(_ stroke: MarkupStroke) {
@@ -138,6 +153,14 @@ struct EditorMarkupState {
         stickers.append(sticker)
         history.append(.sticker)
     }
+
+    mutating func updateSticker(id: UUID, text: String, color: Color, hasBackground: Bool) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let index = stickers.firstIndex(where: { $0.id == id }) else { return }
+        stickers[index].text = trimmed
+        stickers[index].color = color
+        stickers[index].hasBackground = hasBackground
+    }
 }
 
 /// Interactive overlay bound directly to the stitched image in normalized (`0...1`) coordinates.
@@ -146,6 +169,7 @@ struct EditorMarkupOverlay: View {
     var isInteractive: Bool = true
     var cancelToken: Int = 0
     @Binding var markup: EditorMarkupState
+    var onTapSticker: ((TextSticker) -> Void)? = nil
 
     @State private var activeStroke: MarkupStroke?
 
@@ -173,10 +197,10 @@ struct EditorMarkupOverlay: View {
                     DraggableStickerView(
                         sticker: $sticker,
                         canvasSize: geo.size,
-                        isInteractive: isInteractive
-                    ) {
-                        markup.stickers.removeAll { $0.id == sticker.id }
-                    }
+                        isInteractive: isInteractive,
+                        onTap: { onTapSticker?(sticker) },
+                        onDelete: { markup.stickers.removeAll { $0.id == sticker.id } }
+                    )
                 }
             }
             .coordinateSpace(name: "EditorMarkupOverlaySpace")
@@ -303,6 +327,7 @@ private struct DraggableStickerView: View {
     @Binding var sticker: TextSticker
     let canvasSize: CGSize
     let isInteractive: Bool
+    let onTap: () -> Void
     let onDelete: () -> Void
 
     @State private var dragStart: CGPoint?
@@ -314,6 +339,10 @@ private struct DraggableStickerView: View {
             Text(sticker.text)
                 .font(.system(size: fontSize, weight: .semibold))
                 .foregroundStyle(sticker.color)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if isInteractive { onTap() }
+                }
             if isInteractive {
                 Button(action: onDelete) {
                     Image(systemName: "xmark.circle.fill")

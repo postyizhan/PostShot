@@ -26,8 +26,8 @@ struct SegmentInspectCanvasView: View {
             stageBody
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             actionBar
-                .padding(.horizontal, 20)
-                .padding(.bottom, 80)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 116)
                 .appleAnimation(AppleMotion.snappy, value: selectedSpanID)
         }
         .onChange(of: model.result?.id) { _ in selectedSpanID = nil }
@@ -63,8 +63,8 @@ struct SegmentInspectCanvasView: View {
                     .overlay { segmentBandsOverlay(spans: spans) }
                     .editorCanvasBeautify(markup)
                     .padding(.horizontal, 16)
-                    .padding(.top, 112)
-                    .padding(.bottom, 144)
+                    .padding(.top, 68)
+                    .padding(.bottom, 165)
             }
             .ignoresSafeArea()
         } else if let seam = model.failedSeam {
@@ -167,12 +167,32 @@ struct SegmentInspectCanvasView: View {
                     .id("seg-\(srcIdx)")
                     .transition(barTransition)
             } else {
-                hintPill("录屏自动补齐帧（不可单独编辑）")
+                hintWithReorderBar("录屏自动补齐帧（不可单独编辑）")
                     .transition(barTransition)
             }
         } else if model.result?.segmentSpans.isEmpty == false {
-            hintPill("轻点长图分段可预览、替换或删除")
+            hintWithReorderBar("轻点分段预览或调整")
                 .transition(barTransition)
+        }
+    }
+
+    private func hintWithReorderBar(_ text: String) -> some View {
+        LiquidGlassGroup(spacing: 8) {
+            HStack(spacing: 8) {
+                hintPill(text)
+                Button(action: onOpenFrames) {
+                    Label("排序原图", systemImage: "arrow.up.arrow.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 12)
+                        .frame(height: 44)
+                        .liquidGlass(in: Capsule(), interactive: true)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(AppleTactileButtonStyle())
+            }
         }
     }
 
@@ -202,12 +222,17 @@ struct SegmentInspectCanvasView: View {
             Button { onPreviewSingle(sourceIndex) } label: {
                 segmentActionLabel("预览", systemImage: "magnifyingglass")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(AppleTactileButtonStyle())
 
             PhotosPicker(selection: $replacePickerItem, matching: .images, photoLibrary: .shared()) {
                 segmentActionLabel("替换", systemImage: "arrow.triangle.2.circlepath")
             }
             .disabled(model.isStitching || isReplacing)
+
+            Button(action: onOpenFrames) {
+                segmentActionLabel("管理/排序", systemImage: "photo.stack")
+            }
+            .buttonStyle(AppleTactileButtonStyle())
 
             Button {
                 selectedSpanID = nil
@@ -215,11 +240,11 @@ struct SegmentInspectCanvasView: View {
             } label: {
                 segmentActionLabel("删除", systemImage: "trash", tint: canDelete ? Color.red : Color.secondary.opacity(0.45))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(AppleTactileButtonStyle())
             .disabled(!canDelete)
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .padding(.vertical, 4)
     }
 
     nonisolated private func segmentActionLabel(_ title: String, systemImage: String, tint: Color = .primary) -> some View {
@@ -229,7 +254,8 @@ struct SegmentInspectCanvasView: View {
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 6)
-            .padding(.vertical, 6)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
     }
 
     private func hintPill(_ text: String) -> some View {

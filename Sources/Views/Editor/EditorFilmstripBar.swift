@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import SwiftUI
 import PhotosUI
+import UniformTypeIdentifiers
+import UIKit
 
 /// Half-sheet for inspecting, reordering, removing, and re-picking source screenshots.
 struct SourceFramesSheet: View {
@@ -10,6 +12,7 @@ struct SourceFramesSheet: View {
     var onPreviewSingle: (Int) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @State private var draggingItemID: UUID?
 
     private let cardWidth: CGFloat = 96
     private let cardHeight: CGFloat = 152
@@ -99,8 +102,22 @@ struct SourceFramesSheet: View {
                     .shadow(color: Color.black.opacity(0.10), radius: 8, y: 4)
             }
             .buttonStyle(.plain)
+            .opacity(draggingItemID == item.id ? 0.55 : 1)
+            .onDrag {
+                draggingItemID = item.id
+                return NSItemProvider(object: item.id.uuidString as NSString)
+            }
+            .onDrop(
+                of: [.text],
+                delegate: FrameReorderDropDelegate(
+                    targetID: item.id,
+                    model: model,
+                    selectedIndex: $selectedIndex,
+                    draggingID: $draggingItemID
+                )
+            )
             .contextMenu { cardContextMenu(for: index) }
-            .accessibilityLabel("第 \(index + 1) 张截图，点击放大预览")
+            .accessibilityLabel("第 \(index + 1) 张截图，点击放大预览或长按拖动排序")
 
             cardActionRow(for: index)
         }
@@ -108,7 +125,7 @@ struct SourceFramesSheet: View {
 
     private func indexBadge(index: Int, isSelected: Bool) -> some View {
         Text("#\(index + 1)")
-            .font(.system(size: 11, weight: .bold).monospacedDigit())
+            .font(.caption2.weight(.bold).monospacedDigit())
             .foregroundStyle(isSelected ? DesignTokens.onInk : .white)
             .padding(.horizontal, 7).padding(.vertical, 3)
             .background(isSelected ? DesignTokens.ink : Color.black.opacity(0.65), in: Capsule())
@@ -135,7 +152,7 @@ struct SourceFramesSheet: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.caption.weight(.semibold))
                 .foregroundStyle(isDisabled ? Color.secondary.opacity(0.35) : tint)
                 .frame(width: 36, height: 36)
                 .background(Color(.secondarySystemGroupedBackground), in: Circle())
@@ -143,7 +160,7 @@ struct SourceFramesSheet: View {
                 // 视觉 36pt，触控目标扩到 44pt
                 .contentShape(Circle().inset(by: -4))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AppleTactileButtonStyle())
         .disabled(isDisabled)
         .accessibilityLabel(label)
     }
@@ -163,7 +180,7 @@ struct SourceFramesSheet: View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         return PhotosPicker(selection: $model.pickerItems, maxSelectionCount: 20, matching: .images, photoLibrary: .shared()) {
             VStack(spacing: 6) {
-                Image(systemName: "plus").font(.system(size: 22, weight: .semibold))
+                Image(systemName: "plus").font(.title3.weight(.semibold))
                 Text("重选素材").font(.caption.weight(.medium))
             }
             .foregroundStyle(.secondary)
@@ -190,5 +207,43 @@ struct SourceFramesSheet: View {
             model.images.remove(at: index)
             selectedIndex = min(selectedIndex, max(0, model.images.count - 1))
         }
+    }
+}
+
+private struct FrameReorderDropDelegate: DropDelegate {
+    let targetID: UUID
+    let model: StitchViewModel
+    @Binding var selectedIndex: Int
+    @Binding var draggingID: UUID?
+
+    private let selectionHaptic = UISelectionFeedbackGenerator()
+
+    func dropEntered(info: DropInfo) {
+        guard !model.isStitching,
+              let draggingID,
+              draggingID != targetID,
+              let fromIndex = model.images.firstIndex(where: { $0.id == draggingID }),
+              let toIndex = model.images.firstIndex(where: { $0.id == targetID }) else { return }
+
+        let selectedID = model.images.indices.contains(selectedIndex) ? model.images[selectedIndex].id : nil
+        withAnimation(AppleMotion.snappy) {
+            model.images.move(
+                fromOffsets: IndexSet(integer: fromIndex),
+                toOffset: toIndex > fromIndex ? toIndex + 1 : toIndex
+            )
+            if let selectedID, let updatedIdx = model.images.firstIndex(where: { $0.id == selectedID }) {
+                selectedIndex = updatedIdx
+            }
+        }
+        selectionHaptic.selectionChanged()
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggingID = nil
+        return true
     }
 }

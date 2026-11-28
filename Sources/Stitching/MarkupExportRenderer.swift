@@ -31,6 +31,21 @@ enum MarkupExportRenderer {
             || markup.beautifyFrame
     }
 
+    /// Resolves the padded backdrop color behind shadowed cards, adapting to dark screenshots when `.auto`.
+    static func resolvedShadowBackground(
+        for baseImage: CGImage,
+        preference: EditorMarkupState.BeautifyBackground
+    ) -> UIColor {
+        switch preference {
+        case .light: return .white
+        case .dark: return UIColor(white: 0.11, alpha: 1)
+        case .auto:
+            return cornerAverageLuminance(for: baseImage) < 0.22
+                ? UIColor(white: 0.11, alpha: 1)
+                : .white
+        }
+    }
+
     /// Renders `markup` onto `baseImage`, returning `baseImage` unchanged on fast-path or render failure.
     static func render(baseImage: CGImage, markup: EditorMarkupState) -> CGImage {
         (try? renderOrThrow(baseImage: baseImage, markup: markup)) ?? baseImage
@@ -52,8 +67,12 @@ enum MarkupExportRenderer {
         }
         guard let ctx = makeContext(width: canvasW, height: canvasH) else { throw RenderError.contextCreationFailed }
 
+        let shadowBg = markup.beautifyShadow
+            ? resolvedShadowBackground(for: baseImage, preference: markup.beautifyBackground)
+            : .white
+        let isDarkBg = markup.beautifyShadow && isDarkColor(shadowBg)
         if markup.beautifyShadow {
-            ctx.setFillColor(UIColor.white.cgColor)
+            ctx.setFillColor(shadowBg.cgColor)
             ctx.fill(CGRect(x: 0, y: 0, width: canvasW, height: canvasH))
         }
         ctx.translateBy(x: 0, y: CGFloat(canvasH)); ctx.scaleBy(x: 1, y: -1)
@@ -64,14 +83,14 @@ enum MarkupExportRenderer {
         let radius = EditorMarkupState.scaledCornerRadius(markup.beautifyCornerRadius, for: imageRect.size)
         let roundedPath = UIBezierPath(roundedRect: imageRect, cornerRadius: radius).cgPath
 
-        drawShadowIfNeeded(markup, roundedPath: roundedPath, scale: scale, in: ctx)
+        drawShadowIfNeeded(markup, roundedPath: roundedPath, scale: scale, backgroundColor: shadowBg, isDarkBackground: isDarkBg, in: ctx)
         ctx.saveGState(); ctx.addPath(roundedPath); ctx.clip()
         UIImage(cgImage: baseImage).draw(in: imageRect)
         for stroke in markup.strokes { drawStroke(stroke, in: imageRect, scale: scale, ctx: ctx) }
         for sticker in markup.stickers { drawSticker(sticker, in: imageRect, scale: scale) }
         ctx.restoreGState()
 
-        drawFrameIfNeeded(markup, roundedPath: roundedPath, scale: scale, in: ctx)
+        drawFrameIfNeeded(markup, roundedPath: roundedPath, scale: scale, isDarkBackground: isDarkBg, in: ctx)
         guard let output = ctx.makeImage() else { throw RenderError.contextCreationFailed }
         return output
     }
@@ -80,6 +99,49 @@ enum MarkupExportRenderer {
 // MARK: - Context & Beautify Helpers
 
 private extension MarkupExportRenderer {
+
+    static func cornerAverageLuminance(for image: CGImage) -> Double {
+        let w = image.width, h = image.height
+        guard w > 0, h > 0 else { return 1.0 }
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        var pixels = [UInt8](repeating: 255, count: 4 * 4)
+        let points = [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)]
+        let ok = pixels.withUnsafeMutableBytes { ptr -> Bool in
+            guard let ctx = CGContext(
+                data: ptr.baseAddress, width: 4, height: 1,
+                bitsPerComponent: 8, bytesPerRow: 16,
+                space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            ctx.setFillColor(UIColor.white.cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: 4, height: 1))
+            for (idx, pt) in points.enumerated() {
+                if let patch = image.cropping(to: CGRect(x: pt.0, y: pt.1, width: 1, height: 1)) {
+                    ctx.draw(patch, in: CGRect(x: idx, y: 0, width: 1, height: 1))
+                }
+            }
+            return true
+        }
+        guard ok else { return 1.0 }
+        var sum = 0.0
+        for idx in 0..<4 {
+            let base = idx * 4
+            let r = Double(pixels[base]), g = Double(pixels[base + 1]), b = Double(pixels[base + 2])
+            sum += (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+        }
+        return sum / 4.0
+    }
+
+    static func isDarkColor(_ color: UIColor) -> Bool {
+        var white: CGFloat = 1
+        var red: CGFloat = 1, green: CGFloat = 1, blue: CGFloat = 1, alpha: CGFloat = 1
+        if color.getRed(&red, green: &green, blue: &blue, alpha: &alpha) {
+            return (0.2126 * red + 0.7152 * green + 0.0722 * blue) < 0.22
+        }
+        if color.getWhite(&white, alpha: &alpha) {
+            return white < 0.22
+        }
+        return false
+    }
 
     static func makeContext(width: Int, height: Int) -> CGContext? {
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
@@ -98,6 +160,8 @@ private extension MarkupExportRenderer {
         _ markup: EditorMarkupState,
         roundedPath: CGPath,
         scale: CGFloat,
+        backgroundColor: UIColor,
+        isDarkBackground: Bool,
         in ctx: CGContext
     ) {
         guard markup.beautifyShadow else { return }
@@ -105,9 +169,9 @@ private extension MarkupExportRenderer {
         ctx.setShadow(
             offset: CGSize(width: 0, height: -6 * scale),
             blur: 18 * scale,
-            color: UIColor.black.withAlphaComponent(0.14).cgColor
+            color: UIColor.black.withAlphaComponent(isDarkBackground ? 0.42 : 0.14).cgColor
         )
-        ctx.setFillColor(UIColor.white.cgColor)
+        ctx.setFillColor(backgroundColor.cgColor)
         ctx.addPath(roundedPath)
         ctx.fillPath()
         ctx.restoreGState()
@@ -117,12 +181,16 @@ private extension MarkupExportRenderer {
         _ markup: EditorMarkupState,
         roundedPath: CGPath,
         scale: CGFloat,
+        isDarkBackground: Bool,
         in ctx: CGContext
     ) {
         guard markup.beautifyFrame else { return }
         ctx.saveGState()
         ctx.addPath(roundedPath)
-        ctx.setStrokeColor(UIColor.black.withAlphaComponent(0.18).cgColor)
+        let strokeColor = isDarkBackground
+            ? UIColor.white.withAlphaComponent(0.22)
+            : UIColor.black.withAlphaComponent(0.18)
+        ctx.setStrokeColor(strokeColor.cgColor)
         ctx.setLineWidth(max(2, 2 * scale))
         ctx.strokePath()
         ctx.restoreGState()

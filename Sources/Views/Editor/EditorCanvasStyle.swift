@@ -51,19 +51,29 @@ struct ScaledCanvasRoundedRect: InsettableShape {
 /// Applies unified Beautify corner radius, border hairline/frame, and shadow to editor image canvases.
 struct EditorCanvasBeautifyModifier: ViewModifier {
     let markup: EditorMarkupState
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var isDarkBackdrop: Bool {
+        markup.beautifyBackground == .dark || (markup.beautifyBackground == .auto && colorScheme == .dark)
+    }
+
+    private var frameStrokeColor: Color {
+        guard markup.beautifyFrame else { return Color.primary.opacity(0.06) }
+        return (markup.beautifyShadow && isDarkBackdrop)
+            ? Color.white.opacity(0.22)
+            : Color.primary.opacity(0.18)
+    }
 
     func body(content: Content) -> some View {
         let shape = ScaledCanvasRoundedRect(baseCornerRadius: markup.beautifyCornerRadius)
+        let shadowAlpha: Double = markup.beautifyShadow ? (isDarkBackdrop ? 0.34 : 0.08) : 0
         content
             .clipShape(shape)
             .overlay {
-                shape.strokeBorder(
-                    Color.primary.opacity(markup.beautifyFrame ? 0.18 : 0.06),
-                    lineWidth: markup.beautifyFrame ? 2 : 0.75
-                )
+                shape.strokeBorder(frameStrokeColor, lineWidth: markup.beautifyFrame ? 2 : 0.75)
             }
             .shadow(
-                color: Color.black.opacity(markup.beautifyShadow ? 0.08 : 0),
+                color: Color.black.opacity(shadowAlpha),
                 radius: markup.beautifyShadow ? 16 : 0,
                 y: markup.beautifyShadow ? 4 : 0
             )
@@ -75,6 +85,7 @@ struct EditorCanvasBeautifyModifier: ViewModifier {
             .appleAnimation(AppleMotion.snappy, value: markup.beautifyCornerRadius)
             .appleAnimation(AppleMotion.snappy, value: markup.beautifyShadow)
             .appleAnimation(AppleMotion.snappy, value: markup.beautifyFrame)
+            .appleAnimation(AppleMotion.snappy, value: markup.beautifyBackground)
     }
 }
 
@@ -82,5 +93,26 @@ extension View {
     /// Applies unified Beautify corner radius, frame, and shadow matching `MarkupExportRenderer`.
     func editorCanvasBeautify(_ markup: EditorMarkupState) -> some View {
         modifier(EditorCanvasBeautifyModifier(markup: markup))
+    }
+}
+
+enum EditorDisplayImageRenderer {
+    /// Produces a memory-bounded `UIImage` (max edge 12,000 px) for smooth SwiftUI canvas display.
+    nonisolated static func makeDisplayImage(for cgImage: CGImage) async -> UIImage {
+        await Task.detached(priority: .userInitiated) {
+            let maxEdge = max(cgImage.width, cgImage.height)
+            guard maxEdge > 12_000 else { return UIImage(cgImage: cgImage) }
+            let ratio = 12_000 / CGFloat(maxEdge)
+            let w = max(1, Int((CGFloat(cgImage.width) * ratio).rounded()))
+            let h = max(1, Int((CGFloat(cgImage.height) * ratio).rounded()))
+            let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+            guard let ctx = CGContext(
+                data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return UIImage(cgImage: cgImage) }
+            ctx.interpolationQuality = .medium
+            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return ctx.makeImage().map(UIImage.init(cgImage:)) ?? UIImage(cgImage: cgImage)
+        }.value
     }
 }

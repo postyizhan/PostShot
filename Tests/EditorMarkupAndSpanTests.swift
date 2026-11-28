@@ -135,6 +135,58 @@ final class EditorMarkupAndSpanTests: XCTestCase {
         XCTAssertTrue(state.hasBeautifyChanges(comparedTo: baseline))
         state.beautifyShadow = baseline.beautifyShadow
         XCTAssertFalse(state.hasBeautifyChanges(comparedTo: baseline))
+
+        state.beautifyBackground = .dark
+        XCTAssertTrue(state.hasBeautifyChanges(comparedTo: baseline))
+        state.beautifyBackground = .auto
+        XCTAssertFalse(state.hasBeautifyChanges(comparedTo: baseline))
+    }
+
+    func testEditorUndoStackRecordDeduplicateUndoRedoResetAndTruncate() {
+        let baseCrop = EditorCropState(topCropFraction: 0.05, bottomCropFraction: 0.02, headerMode: .none, keepFooter: false)
+        let s0 = EditorStateSnapshot(crop: baseCrop, markup: EditorMarkupState())
+        var stack = EditorUndoStack()
+        XCTAssertFalse(stack.canUndo)
+        XCTAssertFalse(stack.canRedo)
+
+        stack.reset(to: s0)
+        XCTAssertFalse(stack.canUndo)
+        XCTAssertFalse(stack.canRedo)
+
+        // Duplicate consecutive snapshot should be ignored.
+        stack.record(s0)
+        XCTAssertFalse(stack.canUndo)
+
+        var m1 = s0.markup; m1.beautifyCornerRadius = 20
+        let s1 = EditorStateSnapshot(crop: baseCrop, markup: m1)
+        stack.record(s1)
+        XCTAssertTrue(stack.canUndo)
+        XCTAssertFalse(stack.canRedo)
+
+        var m2 = m1; m2.beautifyShadow = true
+        let s2 = EditorStateSnapshot(crop: baseCrop, markup: m2)
+        stack.record(s2)
+
+        XCTAssertEqual(stack.undo(), s1)
+        XCTAssertTrue(stack.canUndo)
+        XCTAssertTrue(stack.canRedo)
+        XCTAssertEqual(stack.undo(), s0)
+        XCTAssertFalse(stack.canUndo)
+        XCTAssertNil(stack.undo())
+
+        XCTAssertEqual(stack.redo(), s1)
+
+        // Recording a new edit after undo must truncate the redo branch (s2).
+        var c3 = baseCrop; c3.headerMode = .navBarOnly
+        let s3 = EditorStateSnapshot(crop: c3, markup: m1)
+        stack.record(s3)
+        XCTAssertFalse(stack.canRedo)
+        XCTAssertNil(stack.redo())
+        XCTAssertEqual(stack.undo(), s1)
+
+        stack.reset(to: s3)
+        XCTAssertFalse(stack.canUndo)
+        XCTAssertFalse(stack.canRedo)
     }
 
     func testMarkupStateClampsNormalizedStickerAndUndoesInOrder() {

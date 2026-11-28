@@ -1,67 +1,95 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import SwiftUI
 
-/// Neutral Liquid Glass centered bottom bar for the Preview state (`[编辑]  [导出与分享]`).
+/// Neutral Liquid Glass bottom bar for the Preview state (`[编辑]  [拷贝]  [导出]`).
 struct PreviewBottomBar: View {
     var canExport: Bool
     var canEdit: Bool
+    var isCopying: Bool = false
     var onShare: () -> Void
+    var onCopy: () -> Void
     var onEnterEdit: () -> Void
 
     var body: some View {
-        LiquidGlassGroup(spacing: 14) {
-            HStack(spacing: 14) {
-                Button(action: onEnterEdit) {
-                    HStack(spacing: 7) {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 16, weight: .semibold))
-                        Text("编辑")
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 22)
-                    .frame(height: 50)
-                    .liquidGlass(in: Capsule(), interactive: true)
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(!canEdit)
-                .opacity(canEdit ? 1 : 0.45)
+        LiquidGlassGroup(spacing: 12) {
+            HStack(spacing: 12) {
+                neutralCapsuleButton(
+                    title: "编辑",
+                    systemImage: "slider.horizontal.3",
+                    isEnabled: canEdit,
+                    action: onEnterEdit
+                )
 
-                Button(action: onShare) {
-                    HStack(spacing: 7) {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.system(size: 16, weight: .semibold))
-                        Text("导出")
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 22)
-                    .frame(height: 50)
-                    .liquidGlass(in: Capsule(), interactive: true)
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(!canExport)
-                .opacity(canExport ? 1 : 0.45)
+                neutralCapsuleButton(
+                    title: isCopying ? "拷贝中" : "拷贝",
+                    systemImage: "doc.on.doc",
+                    isEnabled: canExport && !isCopying,
+                    action: onCopy
+                )
+
+                exportPrimaryButton
             }
         }
     }
+
+    private func neutralCapsuleButton(
+        title: String,
+        systemImage: String,
+        isEnabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: systemImage)
+                    .font(.subheadline.weight(.semibold))
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 18)
+            .frame(height: 50)
+            .liquidGlass(in: Capsule(), interactive: true)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(AppleTactileButtonStyle())
+        .disabled(!isEnabled)
+    }
+
+    private var exportPrimaryButton: some View {
+        Button(action: onShare) {
+            HStack(spacing: 6) {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.subheadline.weight(.semibold))
+                Text("导出")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .foregroundStyle(DesignTokens.onInk)
+            .padding(.horizontal, 20)
+            .frame(height: 50)
+            .background(DesignTokens.ink, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(AppleTactileButtonStyle())
+        .disabled(!canExport)
+    }
 }
 
-/// Top action bar in Unified Edit Mode (`取消` + optional status + monochrome `完成`).
+/// Single-row top action bar in Unified Edit Mode (`取消`, Undo / Redo, always-enabled `完成`).
 struct EditTopBar: View {
     var hasEdits: Bool
-    var statusCaption: String?
+    var canUndo: Bool
+    var canRedo: Bool
     var onCancel: () -> Void
+    var onUndo: () -> Void
+    var onRedo: () -> Void
     var onDone: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Button(action: onCancel) {
                 Text("取消")
                     .font(.subheadline.weight(.semibold))
@@ -72,22 +100,29 @@ struct EditTopBar: View {
                     .liquidGlass(in: Capsule(), interactive: true)
                     .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(AppleTactileButtonStyle())
             .fixedSize(horizontal: true, vertical: false)
 
             Spacer(minLength: 6)
 
-            if let statusCaption {
-                Text(statusCaption)
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .liquidGlass(in: Capsule())
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .layoutPriority(-1)
-                    .allowsHitTesting(false)
+            LiquidGlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    AdaptiveGlassCircleButton(
+                        systemImage: "arrow.uturn.backward",
+                        accessibilityLabel: "撤销",
+                        size: 44,
+                        action: onUndo
+                    )
+                    .disabled(!canUndo)
+
+                    AdaptiveGlassCircleButton(
+                        systemImage: "arrow.uturn.forward",
+                        accessibilityLabel: "重做",
+                        size: 44,
+                        action: onRedo
+                    )
+                    .disabled(!canRedo)
+                }
             }
 
             Spacer(minLength: 6)
@@ -96,12 +131,11 @@ struct EditTopBar: View {
         }
     }
 
-    @ViewBuilder
     private var doneButton: some View {
         Button(action: onDone) {
             Text("完成")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(hasEdits ? DesignTokens.onInk : Color.secondary.opacity(0.55))
+                .foregroundStyle(hasEdits ? DesignTokens.onInk : Color.primary)
                 .lineLimit(1)
                 .padding(.horizontal, 18)
                 .frame(height: 44)
@@ -109,103 +143,74 @@ struct EditTopBar: View {
                     if hasEdits {
                         Capsule().fill(DesignTokens.ink)
                     } else {
-                        Capsule().fill(Color.clear).liquidGlass(in: Capsule())
+                        Capsule().fill(Color.clear).liquidGlass(in: Capsule(), interactive: true)
                     }
                 }
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AppleTactileButtonStyle())
         .fixedSize(horizontal: true, vertical: false)
-        .disabled(!hasEdits)
         .appleAnimation(AppleMotion.snappy, value: hasEdits)
     }
 }
 
-/// Second top row inside Unified Edit Mode for contextual sub-tabs (`顶部 | 底部 | 分段` or `打码 | 文字 | 画笔`).
-struct EditSubSelectorBar: View {
-    let editTab: EditorPrimaryTab
-    @Binding var cropTab: CropAdjustTab
-    @Binding var activeMarkupTool: EditorTool?
-    var hasAnnotations: Bool
-    var onUndo: () -> Void
+/// Floating Liquid Glass title capsule for Preview mode (`拼接结果` + pixel dimensions).
+struct PreviewTitleCapsule: View {
+    let subtitle: String
 
     var body: some View {
-        switch editTab {
-        case .crop:
-            cropSelectorBar
-        case .markup:
-            markupSelectorBar
-        case .beautify:
-            EmptyView()
+        VStack(spacing: 1) {
+            Text("拼接结果")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Text(subtitle)
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 7)
+        .liquidGlass(in: Capsule())
     }
+}
 
-    private var cropSelectorBar: some View {
-        HStack(spacing: 2) {
-            ForEach(CropAdjustTab.allCases) { tab in
-                let isSelected = cropTab == tab
-                Button {
-                    withAnimation(AppleMotion.snappy) { cropTab = tab }
-                } label: {
-                    Text(tab.title)
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                        .padding(.horizontal, 14)
-                        .frame(height: 30)
-                        .background(Capsule().fill(isSelected ? Color.primary.opacity(0.10) : Color.clear))
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
+/// Top-right overflow menu in Preview mode (`管理原图`, `去除右侧滚动条`, `恢复自动裁剪`).
+struct PreviewMoreMenu: View {
+    @ObservedObject var model: StitchViewModel
+    let onManageFrames: () -> Void
+
+    var body: some View {
+        Menu {
+            Button(action: onManageFrames) {
+                Label("管理原图", systemImage: "photo.stack")
             }
-        }
-        .padding(4)
-        .frame(height: 38)
-        .liquidGlass(in: Capsule(), interactive: true)
-    }
-
-    private var markupSelectorBar: some View {
-        LiquidGlassGroup(spacing: 8) {
-            HStack(spacing: 8) {
-                HStack(spacing: 4) {
-                    ForEach(EditorTool.allCases) { tool in
-                        let isSelected = activeMarkupTool == tool
-                        Button {
-                            withAnimation(AppleMotion.snappy) {
-                                activeMarkupTool = isSelected ? nil : tool
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: tool.systemImage)
-                                    .font(.system(size: 13, weight: .semibold))
-                                Text(tool.title)
-                                    .font(.caption.weight(.semibold))
-                                    .lineLimit(1)
-                                    .fixedSize(horizontal: true, vertical: false)
-                            }
-                            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                            .padding(.horizontal, 10)
-                            .frame(height: 30)
-                            .background(Capsule().fill(isSelected ? Color.primary.opacity(0.10) : Color.clear))
-                            .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
+            Button {
+                model.removeScrollIndicator.toggle()
+                if model.images.count >= 2, !model.isStitching {
+                    model.recompositeOutput()
                 }
-                .padding(4)
-                .frame(height: 38)
-                .liquidGlass(in: Capsule(), interactive: true)
-
-                if hasAnnotations {
-                    AdaptiveGlassCircleButton(
-                        systemImage: "arrow.uturn.backward",
-                        accessibilityLabel: "撤销",
-                        size: 38,
-                        action: onUndo
-                    )
+            } label: {
+                if model.removeScrollIndicator {
+                    Label("去除右侧滚动条", systemImage: "checkmark")
+                } else {
+                    Text("去除右侧滚动条")
                 }
             }
+            .disabled(model.isStitching)
+
+            Button { Task { await model.resetOutputCropToAutoDetected() } } label: {
+                Label("恢复自动裁剪", systemImage: "crop.rotate")
+            }
+            .disabled(model.images.count < 2 || model.isStitching)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.body.weight(.medium))
+                .foregroundStyle(.primary)
+                .frame(width: 44, height: 44)
+                .liquidGlass(in: Circle(), interactive: true)
+                .contentShape(Circle())
         }
+        .accessibilityLabel("更多选项")
     }
 }

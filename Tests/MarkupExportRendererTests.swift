@@ -265,4 +265,41 @@ final class MarkupExportRendererTests: XCTestCase {
         let bottomLuma = Int(bottomPadPixel.r) + Int(bottomPadPixel.g) + Int(bottomPadPixel.b)
         XCTAssertLessThan(bottomLuma, topLuma, "Shadow should fall below the card, making bottom padding darker than top padding")
     }
+
+    func testResolvedShadowBackgroundAdaptsToDarkAndLightImages() {
+        let darkBase = makeSolidImage(width: 120, height: 120, r: 20, g: 22, b: 24)
+        let midtoneBase = makeSolidImage(width: 120, height: 120, r: 30, g: 100, b: 220)
+        let lightBase = makeSolidImage(width: 120, height: 120, r: 245, g: 245, b: 245)
+
+        let autoDark = MarkupExportRenderer.resolvedShadowBackground(for: darkBase, preference: .auto)
+        let forcedDark = MarkupExportRenderer.resolvedShadowBackground(for: lightBase, preference: .dark)
+        let autoMidtone = MarkupExportRenderer.resolvedShadowBackground(for: midtoneBase, preference: .auto)
+        let autoLight = MarkupExportRenderer.resolvedShadowBackground(for: lightBase, preference: .auto)
+        let forcedLight = MarkupExportRenderer.resolvedShadowBackground(for: darkBase, preference: .light)
+
+        XCTAssertEqual(whiteComponent(autoDark), 0.11, accuracy: 0.02)
+        XCTAssertEqual(whiteComponent(forcedDark), 0.11, accuracy: 0.02)
+        XCTAssertGreaterThan(whiteComponent(autoMidtone), 0.95)
+        XCTAssertGreaterThan(whiteComponent(autoLight), 0.95)
+        XCTAssertGreaterThan(whiteComponent(forcedLight), 0.95)
+
+        var darkMarkup = plainMarkupState()
+        darkMarkup.beautifyShadow = true
+        darkMarkup.beautifyBackground = .auto
+        let rendered = MarkupExportRenderer.render(baseImage: darkBase, markup: darkMarkup)
+        let outerCorner = pixelRGBA(rendered, x: 0, y: 0)
+        XCTAssertLessThan(outerCorner.r, 40)
+        XCTAssertLessThan(outerCorner.g, 40)
+        XCTAssertLessThan(outerCorner.b, 40)
+    }
+
+    private func whiteComponent(_ color: UIColor) -> CGFloat {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        if color.getRed(&r, green: &g, blue: &b, alpha: &a) {
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        var w: CGFloat = 0
+        if color.getWhite(&w, alpha: &a) { return w }
+        return -1
+    }
 }

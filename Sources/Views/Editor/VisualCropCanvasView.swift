@@ -24,6 +24,8 @@ struct VisualCropCanvasView: View {
     var hapticsEnabled: Bool = true
     var onPreviewSingle: (Int) -> Void = { _ in }
     var onOpenFrames: () -> Void = {}
+    var onBeginCropDrag: () -> Void = {}
+    var onEndCropDrag: () -> Void = {}
 
     @State private var displayThumbs: [UUID: UIImage] = [:]
     @State private var isDraggingCrop = false
@@ -55,17 +57,10 @@ struct VisualCropCanvasView: View {
     }
 
     private var cropStageContainer: some View {
-        ZStack(alignment: .bottom) {
-            cropContent
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.top, 112).padding(.bottom, 146)
-            if !model.images.isEmpty {
-                contextualModePill
-                    .id(cropTab).transition(.opacity)
-                    .padding(.horizontal, 20).padding(.bottom, 80)
-                    .appleAnimation(AppleMotion.snappy, value: cropTab)
-            }
-        }
+        cropContent
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.top, 68)
+            .padding(.bottom, 165)
     }
 
     @ViewBuilder
@@ -74,9 +69,10 @@ struct VisualCropCanvasView: View {
         case .top:
             if let first = model.images.first {
                 cropEdgeView(item: first, edge: .top, effectiveFraction: effectiveTopCrop, hapticsEnabled: hapticsEnabled, onBeginDrag: {
+                    onBeginCropDrag()
                     let start = effectiveTopCrop
                     if model.headerMode != .none { model.topCropFraction = start; model.headerMode = .none }
-                }, onUpdateFraction: { model.topCropFraction = $0 })
+                }, onUpdateFraction: { model.topCropFraction = $0 }, onEndDrag: onEndCropDrag)
                 .id(CropAdjustTab.top)
                 .offset(y: reduceMotion ? 0 : 6)
                 .transition(cropFocusTransition(edge: .top))
@@ -84,9 +80,10 @@ struct VisualCropCanvasView: View {
         case .bottom:
             if let last = model.images.last {
                 cropEdgeView(item: last, edge: .bottom, effectiveFraction: effectiveBottomCrop, hapticsEnabled: hapticsEnabled, onBeginDrag: {
+                    onBeginCropDrag()
                     let start = effectiveBottomCrop
                     if model.keepFooter { model.bottomCropFraction = start; model.keepFooter = false }
-                }, onUpdateFraction: { model.bottomCropFraction = $0 })
+                }, onUpdateFraction: { model.bottomCropFraction = $0 }, onEndDrag: onEndCropDrag)
                 .id(CropAdjustTab.bottom)
                 .offset(y: reduceMotion ? 0 : -6)
                 .transition(cropFocusTransition(edge: .bottom))
@@ -104,35 +101,23 @@ struct VisualCropCanvasView: View {
     private func cropEdgeView(
         item: SelectedImage, edge: SingleEdgeCropOverlay.Edge,
         effectiveFraction: Float, hapticsEnabled: Bool,
-        onBeginDrag: @escaping () -> Void, onUpdateFraction: @escaping (Float) -> Void
+        onBeginDrag: @escaping () -> Void,
+        onUpdateFraction: @escaping (Float) -> Void,
+        onEndDrag: @escaping () -> Void
     ) -> some View {
         VStack(spacing: 10) {
             Text("拖动裁切线调整范围").font(.caption.weight(.medium)).foregroundStyle(.secondary)
             cropCard(item: item, edge: edge, effectiveFraction: effectiveFraction, hapticsEnabled: hapticsEnabled,
-                     onBeginDrag: onBeginDrag, onUpdateFraction: onUpdateFraction)
+                     onBeginDrag: onBeginDrag, onUpdateFraction: onUpdateFraction, onEndDrag: onEndDrag)
                 .frame(maxHeight: .infinity)
-        }
-    }
-
-    @ViewBuilder
-    private var contextualModePill: some View {
-        switch cropTab {
-        case .top:
-            CropModeGlassPill(selection: $model.headerMode,
-                              segments: [(.none, "无眉头"), (.navBarOnly, "仅标题栏"), (.full, "完整顶部")],
-                              isDisabled: model.isStitching)
-        case .bottom:
-            CropModeGlassPill(selection: $model.keepFooter,
-                              segments: [(false, "隐藏底栏"), (true, "保留底栏")],
-                              isDisabled: model.isStitching)
-        case .segments:
-            EmptyView()
         }
     }
 
     private func cropCard(
         item: SelectedImage, edge: SingleEdgeCropOverlay.Edge, effectiveFraction: Float, hapticsEnabled: Bool,
-        onBeginDrag: @escaping () -> Void, onUpdateFraction: @escaping (Float) -> Void
+        onBeginDrag: @escaping () -> Void,
+        onUpdateFraction: @escaping (Float) -> Void,
+        onEndDrag: @escaping () -> Void
     ) -> some View {
         Image(uiImage: displayThumbs[item.id] ?? UIImage(cgImage: item.cgImage))
             .resizable().aspectRatio(contentMode: .fit)
@@ -140,7 +125,8 @@ struct VisualCropCanvasView: View {
             .editorCanvasBeautify(markup)
             .overlay {
                 SingleEdgeCropOverlay(edge: edge, effectiveFraction: effectiveFraction, hapticsEnabled: hapticsEnabled,
-                                      isDragging: $isDraggingCrop, onBeginDrag: onBeginDrag, onUpdateFraction: onUpdateFraction)
+                                      isDragging: $isDraggingCrop, onBeginDrag: onBeginDrag,
+                                      onUpdateFraction: onUpdateFraction, onEndDrag: onEndDrag)
             }
             .padding(.horizontal, 24)
     }
@@ -166,49 +152,6 @@ struct VisualCropCanvasView: View {
         return UIGraphicsImageRenderer(size: target, format: format).image { _ in
             UIImage(cgImage: cgImage).draw(in: CGRect(origin: .zero, size: target))
         }
-    }
-}
-
-// MARK: - Contextual Liquid Glass Mode Pill
-
-private struct CropModeGlassPill<Value: Hashable>: View {
-    @Binding var selection: Value
-    let segments: [(value: Value, title: String)]
-    var isDisabled: Bool = false
-
-    @Namespace private var pillNamespace
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(segments, id: \.value) { segment in
-                let isSelected = selection == segment.value
-                Button {
-                    withAnimation(AppleMotion.animation(AppleMotion.snappy, reduceMotion: reduceMotion)) {
-                        selection = segment.value
-                    }
-                } label: {
-                    Text(segment.title)
-                        .font(.subheadline.weight(isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background {
-                            if isSelected {
-                                Capsule().fill(Color.primary.opacity(0.10))
-                                    .matchedGeometryEffect(id: "cropModeActivePill", in: pillNamespace)
-                            }
-                        }
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(4)
-        .liquidGlass(in: Capsule(), interactive: true)
-        .disabled(isDisabled)
-        .opacity(isDisabled ? 0.55 : 1)
     }
 }
 
@@ -244,6 +187,7 @@ private struct SingleEdgeCropOverlay: View {
     @Binding var isDragging: Bool
     let onBeginDrag: () -> Void
     let onUpdateFraction: (Float) -> Void
+    let onEndDrag: () -> Void
 
     @State private var dragStartValue: Float?
     @State private var lastTickPercent: Int = -1
@@ -254,7 +198,7 @@ private struct SingleEdgeCropOverlay: View {
         GeometryReader { geo in
             let height = max(1, geo.size.height)
             let cropHeight = height * CGFloat(effectiveFraction)
-            let offsetY = edge == .top ? (cropHeight - 14) : (height - cropHeight - 14)
+            let offsetY = edge == .top ? (cropHeight - 22) : (height - cropHeight - 22)
 
             ZStack(alignment: .top) {
                 handleBar
@@ -275,7 +219,7 @@ private struct SingleEdgeCropOverlay: View {
                 .overlay(Capsule().strokeBorder(DesignTokens.onInk.opacity(0.85), lineWidth: 1))
                 .shadow(color: Color.black.opacity(0.25), radius: 3, y: 1)
         }
-        .frame(height: 28).contentShape(Rectangle())
+        .frame(height: 44).contentShape(Rectangle())
     }
 
     private var liveCropPill: some View {
@@ -306,7 +250,12 @@ private struct SingleEdgeCropOverlay: View {
                     if hapticsEnabled { selectionHaptic.selectionChanged() }
                 }
             }
-            .onEnded { _ in isDragging = false; dragStartValue = nil; lastTickPercent = -1 }
+            .onEnded { _ in
+                isDragging = false
+                dragStartValue = nil
+                lastTickPercent = -1
+                onEndDrag()
+            }
     }
 }
 

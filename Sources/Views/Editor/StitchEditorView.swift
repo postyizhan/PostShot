@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 
 /// iOS 26 Photos-style 2-layer editor: clean Preview state with neutral Liquid Glass controls,
-/// and Unified Edit Mode (`取消` / monochrome `完成`, `裁剪 | 标注 | 美化`).
+/// and Unified Edit Mode (`取消` / Undo-Redo / monochrome `完成`, bottom thumb-zone `裁剪 | 标注 | 美化`).
 struct StitchEditorView: View {
     private enum EditorMode: Equatable { case preview, edit }
 
@@ -27,15 +27,24 @@ struct StitchEditorView: View {
     @State private var pendingPreviewIndex: Int?
     @State private var showExportSheet = false
     @State private var showFramesSheet = false
+    @State private var showDiscardConfirm = false
     @State private var showTextPrompt = false
     @State private var pendingStickerText = ""
+    @State private var editingStickerID: UUID?
     @State private var viewportTracker = ZoomViewportTracker()
     @State private var markupCancelToken = 0
     @State private var displayTask: Task<Void, Never>?
+    @State private var toastTask: Task<Void, Never>?
     @State private var didRunInitialStitch = false
     @State private var editSnapshot: EditSessionSnapshot?
+    @State private var undoStack = EditorUndoStack()
+    @State private var isApplyingUndoRedo = false
+    @State private var isDraggingCrop = false
     @State private var lastComposedOutputCrop: OutputCropParams?
     @State private var framesSnapshot: [UUID]?
+    @State private var isCopyingImage = false
+    @State private var toastMessage: String?
+    @State private var toastIsError = false
 
     private var isDrawingToolActive: Bool {
         mode == .edit && editTab == .markup
@@ -45,105 +54,81 @@ struct StitchEditorView: View {
     var body: some View {
         ZStack { Color(.systemBackground).ignoresSafeArea(); centerStage }
             .overlay(alignment: .top) { topFloatingBar }
+            .overlay(alignment: .top) { toastOverlay }
             .overlay(alignment: .bottom) { bottomFloatingBar }
-            .toolbar(.hidden, for: .navigationBar)
-            .toolbar(.hidden, for: .tabBar)
+            .toolbar(.hidden, for: .navigationBar).toolbar(.hidden, for: .tabBar)
+            .modifier(EditorObserverModifier(
+                isEditMode: mode == .edit, editTab: editTab, cropTab: cropTab, model: model, markup: markup,
+                onEditModeChanged: { if $0 { isChromeHidden = false } },
+                onCropDirtyCheck: recompositeIfOutputCropDirty, onResultChanged: handleResultChange,
+                onImagesChanged: handleImagesChanged, onStitchingFinished: handleStitchingFinished,
+                onRecordUndo: recordUndoIfNeeded
+            ))
             .task { await runInitialSetup() }
-            .onChange(of: mode) { if $0 != .preview { isChromeHidden = false } }
-            .onChange(of: editTab) { if $0 != .crop { recompositeIfOutputCropDirty() } }
-            .onChange(of: cropTab) { if $0 == .segments { recompositeIfOutputCropDirty() } }
-            .onChange(of: model.result?.id) { handleResultChange($0) }
-            .onChange(of: model.images.map(\.id)) { _ in handleImagesChanged() }
-            .onChange(of: model.isStitching) { stitching in handleStitchingFinished(stitching) }
-            .onDisappear { displayTask?.cancel() }
+            .onDisappear { displayTask?.cancel(); toastTask?.cancel() }
             .sheet(isPresented: $showFramesSheet, onDismiss: handleFramesSheetDismiss) {
-                SourceFramesSheet(model: model, selectedIndex: $selectedIndex, allowReselectPicker: allowReselectPicker) { pendingPreviewIndex = $0; showFramesSheet = false }
-            }
-            .sheet(item: previewItemBinding) { SingleImagePreviewView(initialIndex: $0.index, images: model.images, onDelete: handleDeleteImage(at:)) }
-            .sheet(isPresented: $showExportSheet) {
-                if let r = model.result {
-                    ExportSheetView(
-                        image: r.image,
-                        sourceAssetIdentifiers: r.sourceAssetIdentifiers,
-                        markup: markup,
-                        onExportSucceeded: onExportSucceeded
-                    ).environmentObject(settings)
+                SourceFramesSheet(model: model, selectedIndex: $selectedIndex, allowReselectPicker: allowReselectPicker) {
+                    pendingPreviewIndex = $0; showFramesSheet = false
                 }
             }
+            .sheet(item: previewItemBinding) { SingleImagePreviewView(initialIndex: $0.index, images: model.images, onDelete: handleDeleteImage(at:)) }
+            .sheet(isPresented: $showExportSheet) { exportSheetContent }
             .alert("拼接失败", isPresented: $model.isShowingError, presenting: model.errorMessage) { _ in Button("好", role: .cancel) {} } message: { Text($0) }
-            .alert("添加文字贴纸", isPresented: $showTextPrompt) {
+            .alert(editingStickerID == nil ? "添加文字贴纸" : "编辑文字贴纸", isPresented: $showTextPrompt) {
                 TextField("输入贴纸文字", text: $pendingStickerText)
-                Button("取消", role: .cancel) { pendingStickerText = "" }
-                Button("添加") { commitSticker() }
-            } message: { Text("添加后可在画布上拖动位置") }
+                Button("取消", role: .cancel) { pendingStickerText = ""; editingStickerID = nil }
+                Button(editingStickerID == nil ? "添加" : "保存") { commitSticker() }
+            } message: { Text(editingStickerID == nil ? "添加后可在画布上拖动位置" : "修改文字并应用当前文字样式") }
+            .confirmationDialog("放弃本次编辑？", isPresented: $showDiscardConfirm, titleVisibility: .visible) {
+                Button("放弃修改", role: .destructive) { exitEditMode(applyChanges: false) }
+                Button("继续编辑", role: .cancel) {}
+            }
+    }
+
+    @ViewBuilder
+    private var exportSheetContent: some View {
+        if let r = model.result {
+            ExportSheetView(image: r.image, sourceAssetIdentifiers: r.sourceAssetIdentifiers,
+                            markup: markup, onExportSucceeded: onExportSucceeded).environmentObject(settings)
+        }
+    }
+
+    @ViewBuilder
+    private var toastOverlay: some View {
+        if let toastMessage {
+            AppleToastBanner(message: toastMessage,
+                             systemImage: toastIsError ? "exclamationmark.circle.fill" : "checkmark.circle.fill",
+                             tint: toastIsError ? .orange : DesignTokens.success)
+                .padding(.top, 64).transition(.move(edge: .top).combined(with: .opacity)).allowsHitTesting(false)
+        }
     }
 
     // MARK: - Top Floating Bar
 
     private var topFloatingBar: some View {
         let chromeHidden = mode == .preview && isChromeHidden
+        let subtitle = model.result.map { "\($0.image.width) × \($0.image.height) px" } ?? "\(model.images.count) 张截图"
         return Group {
             if mode == .preview {
                 ZStack {
-                    previewTitleCapsule
+                    PreviewTitleCapsule(subtitle: subtitle)
                     HStack(spacing: 10) {
                         AdaptiveGlassCircleButton(systemImage: "chevron.left", accessibilityLabel: "返回") {
                             if let onClose { onClose() } else { dismiss() }
                         }
                         Spacer(minLength: 8)
-                        previewMoreMenu
+                        PreviewMoreMenu(model: model) { framesSnapshot = model.images.map(\.id); showFramesSheet = true }
                     }
                 }
             } else {
-                VStack(spacing: 8) {
-                    EditTopBar(
-                        hasEdits: hasEditsInSession,
-                        statusCaption: editStatusCaption,
-                        onCancel: { exitEditMode(applyChanges: false) },
-                        onDone: { exitEditMode(applyChanges: true) }
-                    )
-                    EditSubSelectorBar(
-                        editTab: editTab,
-                        cropTab: $cropTab,
-                        activeMarkupTool: $activeMarkupTool,
-                        hasAnnotations: markup.hasActiveAnnotations,
-                        onUndo: { markup.undoLast() }
-                    )
-                }
+                EditTopBar(
+                    hasEdits: hasEditsInSession, canUndo: undoStack.canUndo, canRedo: undoStack.canRedo,
+                    onCancel: handleEditCancel, onUndo: performUndo, onRedo: performRedo,
+                    onDone: { exitEditMode(applyChanges: true) }
+                )
             }
         }
-        .padding(.horizontal, 16).padding(.top, 6)
-        .opacity(chromeHidden ? 0 : 1).allowsHitTesting(!chromeHidden)
-    }
-
-    private var previewTitleCapsule: some View {
-        let subtitle = model.result.map { "\($0.image.width) × \($0.image.height) · \(settings.defaultExportFormat.shortName)" }
-            ?? "\(model.images.count) 张截图"
-        return VStack(spacing: 1) {
-            Text("拼接结果").font(.footnote.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-            Text(subtitle).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
-        }
-        .padding(.horizontal, 18).padding(.vertical, 7).liquidGlass(in: Capsule())
-    }
-
-    private var previewMoreMenu: some View {
-        Menu {
-            Button { Task { await model.resetOutputCropToAutoDetected() } } label: {
-                Label("恢复自动裁剪", systemImage: "crop.rotate")
-            }.disabled(model.images.count < 2 || model.isStitching)
-            Button { framesSnapshot = model.images.map(\.id); showFramesSheet = true } label: {
-                Label("管理原图", systemImage: "photo.stack")
-            }
-        } label: {
-            Image(systemName: "ellipsis").font(.system(size: 17, weight: .medium)).foregroundStyle(.primary)
-                .frame(width: 44, height: 44).liquidGlass(in: Circle(), interactive: true).contentShape(Circle())
-        }
-        .accessibilityLabel("更多选项")
-    }
-
-    private var editStatusCaption: String? {
-        guard editTab == .markup else { return nil }
-        return isDrawingToolActive ? "单指标注 · 双指滚动" : "单指滚动浏览"
+        .padding(.horizontal, 16).padding(.top, 6).opacity(chromeHidden ? 0 : 1).allowsHitTesting(!chromeHidden)
     }
 
     // MARK: - Center Stage
@@ -153,13 +138,11 @@ struct StitchEditorView: View {
         Group {
             if mode == .edit && editTab == .crop {
                 VisualCropCanvasView(
-                    model: model,
-                    cropTab: $cropTab,
-                    displayResultImage: displayResultImage,
-                    markup: markup,
-                    hapticsEnabled: settings.hapticsEnabled,
-                    onPreviewSingle: { previewSingleIndex = $0 },
-                    onOpenFrames: { framesSnapshot = model.images.map(\.id); showFramesSheet = true }
+                    model: model, cropTab: $cropTab, displayResultImage: displayResultImage, markup: markup,
+                    hapticsEnabled: settings.hapticsEnabled, onPreviewSingle: { previewSingleIndex = $0 },
+                    onOpenFrames: { framesSnapshot = model.images.map(\.id); showFramesSheet = true },
+                    onBeginCropDrag: { isDraggingCrop = true },
+                    onEndCropDrag: { isDraggingCrop = false; recordUndoIfNeeded() }
                 )
             } else if let seam = model.failedSeam {
                 SeamFailureRecoveryView(seam: seam, model: model) { framesSnapshot = model.images.map(\.id); showFramesSheet = true }
@@ -179,17 +162,14 @@ struct StitchEditorView: View {
     }
 
     private func resultPreviewStage(image: UIImage) -> some View {
-        let topPad: CGFloat = mode == .edit ? 112 : 64
-        let bottomPad: CGFloat = mode == .edit ? 148 : 84
+        let topPad: CGFloat = mode == .edit ? 68 : 64
+        let bottomPad: CGFloat = mode == .edit ? 165 : 84
         return ZoomableScrollView(
             isDrawingActive: isDrawingToolActive, isDoubleTapZoomEnabled: !isDrawingToolActive,
-            viewportTracker: viewportTracker,
-            onScrollOrZoomBegan: { markupCancelToken &+= 1 },
+            viewportTracker: viewportTracker, onScrollOrZoomBegan: { markupCancelToken &+= 1 },
             onSingleTap: mode == .preview ? { withAnimation(AppleMotion.gentle) { isChromeHidden.toggle() } } : nil
         ) {
-            beautifiedResultImage(image)
-                .padding(.horizontal, 16)
-                .padding(.top, topPad).padding(.bottom, bottomPad)
+            beautifiedResultImage(image).padding(.horizontal, 16).padding(.top, topPad).padding(.bottom, bottomPad)
         }
         .ignoresSafeArea()
         .overlay(alignment: .top) {
@@ -203,13 +183,15 @@ struct StitchEditorView: View {
         }
     }
 
-    @ViewBuilder
     private func beautifiedResultImage(_ image: UIImage) -> some View {
         let isMarkupInteractive = (mode == .edit && editTab == .markup)
-        Image(uiImage: image).resizable().scaledToFit()
+        return Image(uiImage: image).resizable().scaledToFit()
             .overlay {
-                EditorMarkupOverlay(activeTool: isMarkupInteractive ? activeMarkupTool : nil,
-                                    isInteractive: isMarkupInteractive, cancelToken: markupCancelToken, markup: $markup)
+                EditorMarkupOverlay(
+                    activeTool: isMarkupInteractive ? activeMarkupTool : nil,
+                    isInteractive: isMarkupInteractive, cancelToken: markupCancelToken, markup: $markup,
+                    onTapSticker: { editingStickerID = $0.id; pendingStickerText = $0.text; showTextPrompt = true }
+                )
             }
             .editorCanvasBeautify(markup)
     }
@@ -218,22 +200,23 @@ struct StitchEditorView: View {
 
     private var bottomFloatingBar: some View {
         let chromeHidden = mode == .preview && isChromeHidden
-        return VStack(spacing: 10) {
+        return Group {
             if mode == .preview {
                 PreviewBottomBar(
                     canExport: model.result != nil && !model.isStitching,
                     canEdit: model.result != nil && !model.isStitching,
+                    isCopying: isCopyingImage,
                     onShare: { showExportSheet = true },
+                    onCopy: { Task { await copyRenderedResult() } },
                     onEnterEdit: enterEditMode
                 )
             } else {
-                if editTab == .markup, activeMarkupTool != nil {
-                    EditorMarkupDock(activeTool: $activeMarkupTool, markup: $markup) { pendingStickerText = ""; showTextPrompt = true }
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else if editTab == .beautify {
-                    EditorBeautifyDock(markup: $markup).transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-                EditorPrimaryTabPill(selectedTab: $editTab, modifiedTabs: modifiedEditTabs)
+                EditorEditBottomDock(
+                    model: model, editTab: $editTab, cropTab: $cropTab,
+                    activeMarkupTool: $activeMarkupTool, markup: $markup,
+                    isDrawingToolActive: isDrawingToolActive, modifiedTabs: modifiedEditTabs,
+                    onAddTextSticker: { editingStickerID = nil; pendingStickerText = ""; showTextPrompt = true }
+                )
             }
         }
         .padding(.horizontal, 16).padding(.bottom, 8).opacity(chromeHidden ? 0 : 1).allowsHitTesting(!chromeHidden)
@@ -246,16 +229,15 @@ private extension StitchEditorView {
     var previewItemBinding: Binding<PreviewIndexBox?> {
         Binding(get: { previewSingleIndex.map(PreviewIndexBox.init(index:)) }, set: { previewSingleIndex = $0?.index })
     }
-    var currentCropParams: CropParams {
-        CropParams(topCropFraction: model.topCropFraction, bottomCropFraction: model.bottomCropFraction,
-                   headerMode: model.headerMode, keepFooter: model.keepFooter)
+    var currentCropState: EditorCropState {
+        EditorCropState(topCropFraction: model.topCropFraction, bottomCropFraction: model.bottomCropFraction,
+                        headerMode: model.headerMode, keepFooter: model.keepFooter)
     }
-    var currentOutputCrop: OutputCropParams {
-        OutputCropParams(top: model.effectiveOutputTopCrop, bottom: model.effectiveOutputBottomCrop)
-    }
+    var currentEditorSnapshot: EditorStateSnapshot { EditorStateSnapshot(crop: currentCropState, markup: markup) }
+    var currentOutputCrop: OutputCropParams { OutputCropParams(top: model.effectiveOutputTopCrop, bottom: model.effectiveOutputBottomCrop) }
     var hasCropEditsInSession: Bool {
         guard let snap = editSnapshot else { return false }
-        return currentCropParams != snap.cropParams || model.images.map(\.id) != snap.imageIDs
+        return currentCropState != snap.cropState || model.images.map(\.id) != snap.imageIDs
     }
     var hasEditsInSession: Bool {
         guard let snap = editSnapshot else { return false }
@@ -285,36 +267,77 @@ private extension StitchEditorView {
     }
 
     func enterEditMode() {
-        editSnapshot = EditSessionSnapshot(
-            restore: model.makeEditSnapshot(), cropParams: currentCropParams,
-            imageIDs: model.images.map(\.id), markup: markup
-        )
+        let initial = currentEditorSnapshot
+        editSnapshot = EditSessionSnapshot(restore: model.makeEditSnapshot(), cropState: initial.crop,
+                                           imageIDs: model.images.map(\.id), markup: initial.markup)
+        undoStack.reset(to: initial)
         lastComposedOutputCrop = currentOutputCrop
         editTab = .crop; cropTab = .top; isChromeHidden = false
         withAnimation(AppleMotion.snappy) { mode = .edit }
     }
 
+    func handleEditCancel() {
+        if hasEditsInSession { showDiscardConfirm = true } else { exitEditMode(applyChanges: false) }
+    }
+
     func exitEditMode(applyChanges: Bool) {
         if !applyChanges, let snap = editSnapshot {
-            model.restoreEditSnapshot(snap.restore)
-            markup = snap.markup
+            isApplyingUndoRedo = true; model.restoreEditSnapshot(snap.restore); markup = snap.markup; isApplyingUndoRedo = false
         }
-        let needsRecomposite = applyChanges && model.failedSeam == nil && (
-            lastComposedOutputCrop != currentOutputCrop || model.result == nil
-        )
-        editSnapshot = nil
-        lastComposedOutputCrop = nil
+        let needsRecomposite = applyChanges && model.failedSeam == nil && (lastComposedOutputCrop != currentOutputCrop || model.result == nil)
+        editSnapshot = nil; lastComposedOutputCrop = nil; isDraggingCrop = false
         withAnimation(AppleMotion.snappy) { mode = .preview }
-        if needsRecomposite, model.images.count >= 2, (model.cachedChain != nil || !model.isStitching) {
-            model.recompositeOutput()
+        if needsRecomposite, model.images.count >= 2, (model.cachedChain != nil || !model.isStitching) { model.recompositeOutput() }
+    }
+
+    func recordUndoIfNeeded() {
+        guard mode == .edit, !isApplyingUndoRedo, !isDraggingCrop else { return }
+        undoStack.record(currentEditorSnapshot)
+    }
+
+    func performUndo() { if let snap = undoStack.undo() { applyUndoRedoSnapshot(snap) } }
+    func performRedo() { if let snap = undoStack.redo() { applyUndoRedoSnapshot(snap) } }
+
+    func applyUndoRedoSnapshot(_ snap: EditorStateSnapshot) {
+        isApplyingUndoRedo = true
+        model.topCropFraction = snap.crop.topCropFraction; model.bottomCropFraction = snap.crop.bottomCropFraction
+        model.headerMode = snap.crop.headerMode; model.keepFooter = snap.crop.keepFooter; markup = snap.markup
+        Task { @MainActor in
+            isApplyingUndoRedo = false
+            if editTab != .crop || cropTab == .segments { recompositeIfOutputCropDirty() }
+        }
+    }
+
+    func copyRenderedResult() async {
+        guard let cgImage = model.result?.image, !isCopyingImage else { return }
+        isCopyingImage = true; defer { isCopyingImage = false }
+        let currentMarkup = markup
+        let feedback = FeedbackManager(hapticsEnabled: settings.hapticsEnabled)
+        do {
+            let rendered = try await Task.detached(priority: .userInitiated) {
+                try MarkupExportRenderer.renderOrThrow(baseImage: cgImage, markup: currentMarkup)
+            }.value
+            UIPasteboard.general.image = UIImage(cgImage: rendered)
+            feedback.success(); showToast("已拷贝到剪贴板", isError: false)
+        } catch {
+            feedback.error(); showToast("拷贝失败：\(error.localizedDescription)", isError: true)
+        }
+    }
+
+    func showToast(_ message: String, isError: Bool) {
+        toastTask?.cancel()
+        withAnimation(AppleMotion.snappy) { toastMessage = message; toastIsError = isError }
+        toastTask = Task {
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(AppleMotion.gentle) { toastMessage = nil }
         }
     }
 
     func recompositeIfOutputCropDirty() {
         guard let last = lastComposedOutputCrop, last != currentOutputCrop,
               model.images.count >= 2, (model.cachedChain != nil || !model.isStitching) else { return }
-        lastComposedOutputCrop = currentOutputCrop
-        model.recompositeOutput()
+        lastComposedOutputCrop = currentOutputCrop; model.recompositeOutput()
     }
 
     func handleFramesSheetDismiss() {
@@ -332,18 +355,15 @@ private extension StitchEditorView {
     func handleStitchingFinished(_ stitching: Bool) {
         guard !stitching else { return }
         let feedback = FeedbackManager(hapticsEnabled: settings.hapticsEnabled)
-        if model.result != nil {
-            feedback.success()
-        } else if model.failedSeam != nil || model.isShowingError {
-            feedback.error()
-        }
+        if model.result != nil { feedback.success() }
+        else if model.failedSeam != nil || model.isShowingError { feedback.error() }
     }
 
     func handleResultChange(_ newID: UUID?) {
         displayTask?.cancel()
         guard newID != nil, let cgImage = model.result?.image else { displayResultImage = nil; return }
         displayTask = Task {
-            let rendered = await Self.makeDisplayImage(for: cgImage)
+            let rendered = await EditorDisplayImageRenderer.makeDisplayImage(for: cgImage)
             if !Task.isCancelled { displayResultImage = rendered }
         }
     }
@@ -358,34 +378,10 @@ private extension StitchEditorView {
 
     func commitSticker() {
         let trimmed = pendingStickerText.trimmingCharacters(in: .whitespacesAndNewlines)
-        pendingStickerText = ""
+        let targetID = editingStickerID; pendingStickerText = ""; editingStickerID = nil
         guard !trimmed.isEmpty else { return }
-        markup.addSticker(text: trimmed, normalizedCenter: viewportTracker.normalizedCenter)
+        if let targetID { markup.updateSticker(id: targetID, text: trimmed, color: markup.textColor, hasBackground: markup.textHasBackground) }
+        else { markup.addSticker(text: trimmed, normalizedCenter: viewportTracker.normalizedCenter) }
         activeMarkupTool = .text
     }
-
-    nonisolated static func makeDisplayImage(for cgImage: CGImage) async -> UIImage {
-        await Task.detached(priority: .userInitiated) {
-            let maxEdge = max(cgImage.width, cgImage.height)
-            guard maxEdge > 12_000 else { return UIImage(cgImage: cgImage) }
-            let ratio = 12_000 / CGFloat(maxEdge), w = max(1, Int((CGFloat(cgImage.width) * ratio).rounded())), h = max(1, Int((CGFloat(cgImage.height) * ratio).rounded()))
-            let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-            guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return UIImage(cgImage: cgImage) }
-            ctx.interpolationQuality = .medium; ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
-            return ctx.makeImage().map(UIImage.init(cgImage:)) ?? UIImage(cgImage: cgImage)
-        }.value
-    }
 }
-
-private struct OutputCropParams: Equatable {
-    let top: Float; let bottom: Float
-}
-private struct CropParams: Equatable {
-    let topCropFraction: Float; let bottomCropFraction: Float
-    let headerMode: HeaderKeepMode; let keepFooter: Bool
-}
-private struct EditSessionSnapshot {
-    let restore: StitchViewModel.EditRestoreSnapshot
-    let cropParams: CropParams; let imageIDs: [UUID]; let markup: EditorMarkupState
-}
-private struct PreviewIndexBox: Identifiable { let index: Int; var id: Int { index } }
