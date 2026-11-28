@@ -42,7 +42,8 @@ struct PostShotApp: App {
         bridgeServer.onBroadcastStarted = {
             if selectedTab != 1 { selectedTab = 1 }
         }
-        bridgeServer.onBroadcastReady = { [weak keepAlive] in
+        bridgeServer.onBroadcastReady = { [weak keepAlive, weak settings] in
+            guard settings?.soundEnabled ?? true else { return }
             keepAlive?.playStartCue()
         }
         bridgeServer.onBroadcastFinished = {

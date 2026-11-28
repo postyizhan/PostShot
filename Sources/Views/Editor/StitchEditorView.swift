@@ -10,6 +10,7 @@ struct StitchEditorView: View {
     @ObservedObject var model: StitchViewModel
     var allowReselectPicker: Bool = false
     var onClose: (() -> Void)? = nil
+    var onExportSucceeded: (() -> Void)? = nil
 
     @EnvironmentObject private var settings: AppSettings
     @Environment(\.dismiss) private var dismiss
@@ -53,6 +54,7 @@ struct StitchEditorView: View {
             .onChange(of: cropTab) { if $0 == .segments { recompositeIfOutputCropDirty() } }
             .onChange(of: model.result?.id) { handleResultChange($0) }
             .onChange(of: model.images.map(\.id)) { _ in handleImagesChanged() }
+            .onChange(of: model.isStitching) { stitching in handleStitchingFinished(stitching) }
             .onDisappear { displayTask?.cancel() }
             .sheet(isPresented: $showFramesSheet, onDismiss: handleFramesSheetDismiss) {
                 SourceFramesSheet(model: model, selectedIndex: $selectedIndex, allowReselectPicker: allowReselectPicker) { pendingPreviewIndex = $0; showFramesSheet = false }
@@ -60,7 +62,12 @@ struct StitchEditorView: View {
             .sheet(item: previewItemBinding) { SingleImagePreviewView(initialIndex: $0.index, images: model.images, onDelete: handleDeleteImage(at:)) }
             .sheet(isPresented: $showExportSheet) {
                 if let r = model.result {
-                    ExportSheetView(image: r.image, sourceAssetIdentifiers: r.sourceAssetIdentifiers, markup: markup).environmentObject(settings)
+                    ExportSheetView(
+                        image: r.image,
+                        sourceAssetIdentifiers: r.sourceAssetIdentifiers,
+                        markup: markup,
+                        onExportSucceeded: onExportSucceeded
+                    ).environmentObject(settings)
                 }
             }
             .alert("拼接失败", isPresented: $model.isShowingError, presenting: model.errorMessage) { _ in Button("好", role: .cancel) {} } message: { Text($0) }
@@ -150,6 +157,7 @@ struct StitchEditorView: View {
                     cropTab: $cropTab,
                     displayResultImage: displayResultImage,
                     markup: markup,
+                    hapticsEnabled: settings.hapticsEnabled,
                     onPreviewSingle: { previewSingleIndex = $0 },
                     onOpenFrames: { framesSnapshot = model.images.map(\.id); showFramesSheet = true }
                 )
@@ -319,6 +327,16 @@ private extension StitchEditorView {
         selectedIndex = min(selectedIndex, max(0, model.images.count - 1))
         if model.images.count < 2 { model.result = nil; return }
         if mode != .edit, !showFramesSheet, model.result == nil, !model.isStitching, model.failedSeam == nil { model.stitch() }
+    }
+
+    func handleStitchingFinished(_ stitching: Bool) {
+        guard !stitching else { return }
+        let feedback = FeedbackManager(hapticsEnabled: settings.hapticsEnabled)
+        if model.result != nil {
+            feedback.success()
+        } else if model.failedSeam != nil || model.isShowingError {
+            feedback.error()
+        }
     }
 
     func handleResultChange(_ newID: UUID?) {

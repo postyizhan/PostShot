@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import XCTest
 import CoreGraphics
+import UIKit
 @testable import PostShot
 
 final class AppSettingsAndExportTests: XCTestCase {
@@ -69,12 +70,9 @@ final class AppSettingsAndExportTests: XCTestCase {
 
         let s = AppSettings(defaults: ud)
         XCTAssertEqual(s.exportQuality, 0.85, accuracy: 0.0001)
-        XCTAssertEqual(s.exportDPI, .original)
         XCTAssertEqual(s.targetAlbumName, "")
         XCTAssertEqual(s.targetAlbumDisplayName, "所有照片")
         XCTAssertEqual(s.originalCleanupPolicy, .keep)
-        XCTAssertFalse(s.autoStopOnScrollIdle)
-        XCTAssertEqual(s.scrollIdleStopSeconds, 3)
         XCTAssertTrue(s.removeScrollIndicatorByDefault)
     }
 
@@ -86,30 +84,22 @@ final class AppSettingsAndExportTests: XCTestCase {
 
         let s = AppSettings(defaults: ud)
         s.exportQuality = 0.62
-        s.exportDPI = .dpi300
         s.targetAlbumName = "长截图"
-        s.originalCleanupPolicy = .immediateCacheOnly
-        s.autoStopOnScrollIdle = true
-        s.scrollIdleStopSeconds = 5
+        s.originalCleanupPolicy = .cleanAfterExport
         s.removeScrollIndicatorByDefault = false
 
         let s2 = AppSettings(defaults: ud)
         XCTAssertEqual(s2.exportQuality, 0.62, accuracy: 0.0001)
-        XCTAssertEqual(s2.exportDPI, .dpi300)
         XCTAssertEqual(s2.targetAlbumName, "长截图")
         XCTAssertEqual(s2.targetAlbumDisplayName, "长截图")
-        XCTAssertEqual(s2.originalCleanupPolicy, .immediateCacheOnly)
+        XCTAssertEqual(s2.originalCleanupPolicy, .cleanAfterExport)
         XCTAssertTrue(s2.deleteOriginalsAfterExport)
-        XCTAssertTrue(s2.autoStopOnScrollIdle)
-        XCTAssertEqual(s2.scrollIdleStopSeconds, 5)
         XCTAssertFalse(s2.removeScrollIndicatorByDefault)
 
         s2.exportQuality = 0.01
         XCTAssertEqual(s2.exportQuality, 0.1, accuracy: 0.0001)
         s2.exportQuality = 2.5
         XCTAssertEqual(s2.exportQuality, 1.0, accuracy: 0.0001)
-        s2.scrollIdleStopSeconds = 99
-        XCTAssertEqual(s2.scrollIdleStopSeconds, 3)
     }
 
     @MainActor
@@ -120,31 +110,46 @@ final class AppSettingsAndExportTests: XCTestCase {
 
         let s = AppSettings(defaults: ud)
         s.deleteOriginalsAfterExport = true
-        XCTAssertEqual(s.originalCleanupPolicy, .recentlyDeleted)
+        XCTAssertEqual(s.originalCleanupPolicy, .cleanAfterExport)
 
         s.deleteOriginalsAfterExport = false
         XCTAssertEqual(s.originalCleanupPolicy, .keep)
 
-        s.originalCleanupPolicy = .immediateCacheOnly
+        s.originalCleanupPolicy = .cleanAfterExport
         XCTAssertTrue(s.deleteOriginalsAfterExport)
-
-        s.deleteOriginalsAfterExport = true
-        XCTAssertEqual(s.originalCleanupPolicy, .immediateCacheOnly)
 
         s.originalCleanupPolicy = .keep
         XCTAssertFalse(s.deleteOriginalsAfterExport)
     }
 
     @MainActor
-    func testLegacyDeleteFlagInitializesCleanupPolicy() async throws {
+    func testLegacyCleanupMigrations() async throws {
         let suiteName = "com.postshot.test.settings.legacy.\(UUID().uuidString)"
         let ud = UserDefaults(suiteName: suiteName)!
         defer { ud.removePersistentDomain(forName: suiteName) }
         ud.set(true, forKey: "settings.deleteOriginalsAfterExport")
 
         let s = AppSettings(defaults: ud)
-        XCTAssertEqual(s.originalCleanupPolicy, .recentlyDeleted)
+        XCTAssertEqual(s.originalCleanupPolicy, .cleanAfterExport)
         XCTAssertTrue(s.deleteOriginalsAfterExport)
+
+        let suite2 = "com.postshot.test.settings.legacy2.\(UUID().uuidString)"
+        let ud2 = UserDefaults(suiteName: suite2)!
+        defer { ud2.removePersistentDomain(forName: suite2) }
+        ud2.set("immediateCacheOnly", forKey: "settings.originalCleanupPolicy")
+
+        let s2 = AppSettings(defaults: ud2)
+        XCTAssertEqual(s2.originalCleanupPolicy, .cleanAfterExport)
+        XCTAssertTrue(s2.deleteOriginalsAfterExport)
+
+        let suite3 = "com.postshot.test.settings.legacy3.\(UUID().uuidString)"
+        let ud3 = UserDefaults(suiteName: suite3)!
+        defer { ud3.removePersistentDomain(forName: suite3) }
+        ud3.set("recentlyDeleted", forKey: "settings.originalCleanupPolicy")
+
+        let s3 = AppSettings(defaults: ud3)
+        XCTAssertEqual(s3.originalCleanupPolicy, .cleanAfterExport)
+        XCTAssertTrue(s3.deleteOriginalsAfterExport)
     }
 
     func testExportFormatQualityClampingAndMetadata() {
@@ -170,17 +175,79 @@ final class AppSettingsAndExportTests: XCTestCase {
         } else { XCTFail("Expected .jpeg") }
     }
 
-    func testExportDPIAndCleanupPolicyMetadata() {
-        XCTAssertEqual(ExportDPI.allCases.map(\.rawValue), [0, 72, 144, 300])
-        XCTAssertEqual(ExportDPI.original.displayName, "原图默认")
-        XCTAssertEqual(ExportDPI.dpi72.shortLabel, "72")
-        XCTAssertEqual(ExportDPI.dpi144.shortLabel, "144")
-        XCTAssertEqual(ExportDPI.dpi300.shortLabel, "300")
-
+    func testCleanupPolicyMetadata() {
+        XCTAssertEqual(OriginalCleanupPolicy.allCases, [.keep, .cleanAfterExport])
         for policy in OriginalCleanupPolicy.allCases {
             XCTAssertFalse(policy.displayName.isEmpty)
             XCTAssertFalse(policy.subtitle.isEmpty)
         }
+    }
+
+    @MainActor
+    func testShouldAutoSaveAfterShareBranches() {
+        XCTAssertFalse(ExportSheetView.shouldAutoSaveAfterShare(
+            saveOnShare: false, completed: true, alreadySaved: false, activityType: .airDrop
+        ))
+        XCTAssertFalse(ExportSheetView.shouldAutoSaveAfterShare(
+            saveOnShare: true, completed: false, alreadySaved: false, activityType: .airDrop
+        ))
+        XCTAssertFalse(ExportSheetView.shouldAutoSaveAfterShare(
+            saveOnShare: true, completed: true, alreadySaved: true, activityType: .airDrop
+        ))
+        XCTAssertFalse(ExportSheetView.shouldAutoSaveAfterShare(
+            saveOnShare: true, completed: true, alreadySaved: false, activityType: .saveToCameraRoll
+        ))
+        XCTAssertTrue(ExportSheetView.shouldAutoSaveAfterShare(
+            saveOnShare: true, completed: true, alreadySaved: false, activityType: .airDrop
+        ))
+        XCTAssertTrue(ExportSheetView.shouldAutoSaveAfterShare(
+            saveOnShare: true, completed: true, alreadySaved: false, activityType: nil
+        ))
+    }
+
+    func testPhotoSaverAlbumNormalizationAndToastMessages() {
+        XCTAssertNil(PhotoSaver.normalizedAlbumName(nil))
+        XCTAssertNil(PhotoSaver.normalizedAlbumName(""))
+        XCTAssertNil(PhotoSaver.normalizedAlbumName("   \n\t "))
+        XCTAssertEqual(PhotoSaver.normalizedAlbumName("  驿站截图  "), "驿站截图")
+
+        XCTAssertEqual(PhotoSaver.SaveOutcome.savedToLibrary.toastMessage(), "已保存到相册")
+        XCTAssertEqual(
+            PhotoSaver.SaveOutcome.savedToAlbum("驿站截图").toastMessage(cleanedCache: true),
+            "已保存到「驿站截图」，已清理录屏缓存"
+        )
+        XCTAssertEqual(
+            PhotoSaver.SaveOutcome.savedToLibraryFallback(
+                targetAlbum: "驿站截图",
+                reason: .readWritePermissionUnavailable
+            ).toastMessage(prefix: "已分享并保存"),
+            "已分享并保存到所有照片（无相册管理权限，未归入「驿站截图」）"
+        )
+        XCTAssertEqual(
+            PhotoSaver.SaveOutcome.savedToLibraryFallback(
+                targetAlbum: "驿站截图",
+                reason: .albumOperationFailed
+            ).toastMessage(cleanedCache: true),
+            "已保存到所有照片（归入「驿站截图」失败），已清理录屏缓存"
+        )
+    }
+
+    func testCaptureFrameStoreResetRemovesTemporaryFiles() throws {
+        let store = CaptureFrameStore()
+        let img = makeSyntheticImage()
+        let pngData = try ImageExporter.export(img, as: .png)
+        let saved = store.append(pngData)
+        XCTAssertNotNil(saved)
+        XCTAssertEqual(store.count, 1)
+
+        let dirPattern = FileManager.default.temporaryDirectory
+        let beforeDirs = try FileManager.default.contentsOfDirectory(atPath: dirPattern.path)
+            .filter { $0.hasPrefix("PostShotCapture-") }
+        XCTAssertFalse(beforeDirs.isEmpty)
+
+        store.reset()
+        XCTAssertEqual(store.count, 0)
+        XCTAssertNil(store.loadCGImage(at: 0))
     }
 
     // MARK: - ImageExporter

@@ -5,6 +5,7 @@ import SwiftUI
 /// the dense disk pool for automatic gap backfill, auto-detects fixed bars, and enters `StitchEditorView`.
 struct CaptureReviewView: View {
     let store: CaptureFrameStore
+    var onCleanupRecordingCache: (() -> Void)? = nil
 
     @StateObject private var model = StitchViewModel(autoSuggestCrop: true)
     @State private var isLoading = true
@@ -30,7 +31,8 @@ struct CaptureReviewView: View {
                 StitchEditorView(
                     model: model,
                     allowReselectPicker: false,
-                    onClose: { dismiss() }
+                    onClose: { dismiss() },
+                    onExportSucceeded: onCleanupRecordingCache
                 )
             }
         }

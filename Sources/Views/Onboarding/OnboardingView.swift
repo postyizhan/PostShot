@@ -287,7 +287,7 @@ private struct OnboardingHabitsStep: View {
                         }
                     }
                 }
-                Text("说明：受 iOS PhotoKit 限制，清理相册原图时仅能移入系统「最近删除」并弹出系统确认；录屏临时帧缓存则会按所选策略立即清理。")
+                Text("说明：受 iOS 系统限制，清理相册原图时仅能移入「最近删除」并弹出系统确认；录屏临时帧缓存会在导出后自动彻底清空。")
                     .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 4)
                 shareToggleCard
                 Text("以上偏好随时可在「设置」中更改")

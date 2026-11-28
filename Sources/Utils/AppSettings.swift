@@ -55,58 +55,26 @@ enum ExportFormat: String, CaseIterable, Identifiable, Codable {
     }
 }
 
-/// Export DPI metadata options for stitched output.
-enum ExportDPI: Int, CaseIterable, Identifiable, Codable {
-    case original = 0
-    case dpi72 = 72
-    case dpi144 = 144
-    case dpi300 = 300
-
-    var id: Int { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .original: return "原图默认"
-        case .dpi72:    return "72 DPI"
-        case .dpi144:   return "144 DPI"
-        case .dpi300:   return "300 DPI"
-        }
-    }
-
-    var shortLabel: String {
-        switch self {
-        case .original: return "原图"
-        case .dpi72:    return "72"
-        case .dpi144:   return "144"
-        case .dpi300:   return "300"
-        }
-    }
-}
-
 /// Cleanup policy for source screenshots and temporary recording frames after export.
 enum OriginalCleanupPolicy: String, CaseIterable, Identifiable, Codable {
     case keep
-    case recentlyDeleted
-    case immediateCacheOnly
+    case cleanAfterExport = "recentlyDeleted"
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
-        case .keep:               return "保留原图"
-        case .recentlyDeleted:    return "移入系统最近删除"
-        case .immediateCacheOnly: return "优先清理（相册进最近删除）"
+        case .keep:             return "保留原图"
+        case .cleanAfterExport: return "导出后清理"
         }
     }
 
     var subtitle: String {
         switch self {
         case .keep:
-            return "导出后保留相册中的原始截图，录制临时帧缓存会在结束时自动清理。"
-        case .recentlyDeleted:
-            return "导出后请求将相册原图移入系统「最近删除」（需系统确认），录制临时帧缓存同步清理。"
-        case .immediateCacheOnly:
-            return "录制临时帧缓存会立即彻底清理；相册原图受 iOS Photos 机制限制仍会移入「最近删除」（需系统确认）。"
+            return "导出后保留相册中的原始截图与录屏临时帧缓存。"
+        case .cleanAfterExport:
+            return "相册拼图导出后提示将原图移入系统「最近删除」（需系统确认）；录屏导出后自动彻底清空临时帧缓存。"
         }
     }
 }
@@ -125,15 +93,10 @@ final class AppSettings: ObservableObject {
         static let soundEnabled               = "settings.soundEnabled"
         static let hapticsEnabled             = "settings.hapticsEnabled"
         static let exportQuality              = "settings.exportQuality"
-        static let exportDPI                  = "settings.exportDPI"
         static let targetAlbumName            = "settings.targetAlbumName"
         static let originalCleanupPolicy      = "settings.originalCleanupPolicy"
-        static let autoStopOnScrollIdle       = "settings.autoStopOnScrollIdle"
-        static let scrollIdleStopSeconds      = "settings.scrollIdleStopSeconds"
         static let removeScrollIndicatorByDefault = "settings.removeScrollIndicatorByDefault"
     }
-
-    private static let allowedScrollIdleSeconds: Set<Int> = [2, 3, 5, 8]
 
     private let defaults: UserDefaults
     private var isSyncingCleanup = false
@@ -154,8 +117,6 @@ final class AppSettings: ObservableObject {
             : 0.85
         self.exportQuality = Self.clampQuality(storedQuality)
 
-        let rawDPI = defaults.object(forKey: Keys.exportDPI) as? Int
-        self.exportDPI = rawDPI.flatMap(ExportDPI.init(rawValue:)) ?? .original
         self.targetAlbumName = defaults.string(forKey: Keys.targetAlbumName) ?? ""
 
         let resolvedPolicy = Self.resolveInitialCleanupPolicy(
@@ -165,9 +126,6 @@ final class AppSettings: ObservableObject {
         self.originalCleanupPolicy = resolvedPolicy
         self.deleteOriginalsAfterExport = (resolvedPolicy != .keep)
 
-        self.autoStopOnScrollIdle = defaults.bool(forKey: Keys.autoStopOnScrollIdle)
-        let storedIdleSeconds = defaults.object(forKey: Keys.scrollIdleStopSeconds) as? Int ?? 3
-        self.scrollIdleStopSeconds = Self.normalizeScrollIdleSeconds(storedIdleSeconds)
         self.removeScrollIndicatorByDefault = defaults.object(forKey: Keys.removeScrollIndicatorByDefault) as? Bool ?? true
     }
 
@@ -194,10 +152,12 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(defaultExportFormat.rawValue, forKey: Keys.defaultExportFormat) }
     }
 
+    /// Plays a brief cue when screen-recording broadcast becomes ready.
     @Published var soundEnabled: Bool {
         didSet { defaults.set(soundEnabled, forKey: Keys.soundEnabled) }
     }
 
+    /// Triggers light haptic feedback for key user interactions.
     @Published var hapticsEnabled: Bool {
         didSet { defaults.set(hapticsEnabled, forKey: Keys.hapticsEnabled) }
     }
@@ -211,10 +171,6 @@ final class AppSettings: ObservableObject {
             }
             defaults.set(clamped, forKey: Keys.exportQuality)
         }
-    }
-
-    @Published var exportDPI: ExportDPI {
-        didSet { defaults.set(exportDPI.rawValue, forKey: Keys.exportDPI) }
     }
 
     @Published var targetAlbumName: String {
@@ -232,21 +188,6 @@ final class AppSettings: ObservableObject {
         }
     }
 
-    @Published var autoStopOnScrollIdle: Bool {
-        didSet { defaults.set(autoStopOnScrollIdle, forKey: Keys.autoStopOnScrollIdle) }
-    }
-
-    @Published var scrollIdleStopSeconds: Int {
-        didSet {
-            let normalized = Self.normalizeScrollIdleSeconds(scrollIdleStopSeconds)
-            if scrollIdleStopSeconds != normalized {
-                scrollIdleStopSeconds = normalized
-                return
-            }
-            defaults.set(normalized, forKey: Keys.scrollIdleStopSeconds)
-        }
-    }
-
     @Published var removeScrollIndicatorByDefault: Bool {
         didSet { defaults.set(removeScrollIndicatorByDefault, forKey: Keys.removeScrollIndicatorByDefault) }
     }
@@ -259,7 +200,7 @@ final class AppSettings: ObservableObject {
         defer { isSyncingCleanup = false }
         if deleteOriginalsAfterExport {
             if originalCleanupPolicy == .keep {
-                originalCleanupPolicy = .recentlyDeleted
+                originalCleanupPolicy = .cleanAfterExport
             }
         } else if originalCleanupPolicy != .keep {
             originalCleanupPolicy = .keep
@@ -280,18 +221,18 @@ final class AppSettings: ObservableObject {
         min(max(value, 0.1), 1.0)
     }
 
-    private static func normalizeScrollIdleSeconds(_ seconds: Int) -> Int {
-        allowedScrollIdleSeconds.contains(seconds) ? seconds : 3
-    }
-
     private static func resolveInitialCleanupPolicy(
         defaults: UserDefaults,
         legacyDeleteOriginals: Bool
     ) -> OriginalCleanupPolicy {
-        if let rawPolicy = defaults.string(forKey: Keys.originalCleanupPolicy),
-           let parsed = OriginalCleanupPolicy(rawValue: rawPolicy) {
-            return parsed
+        if let rawPolicy = defaults.string(forKey: Keys.originalCleanupPolicy) {
+            if rawPolicy == "immediateCacheOnly" {
+                return .cleanAfterExport
+            }
+            if let parsed = OriginalCleanupPolicy(rawValue: rawPolicy) {
+                return parsed
+            }
         }
-        return legacyDeleteOriginals ? .recentlyDeleted : .keep
+        return legacyDeleteOriginals ? .cleanAfterExport : .keep
     }
 }

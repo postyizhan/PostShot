@@ -35,7 +35,10 @@ struct CaptureView: View {
                     }
                 }
                 .navigationDestination(isPresented: $showReview) {
-                    CaptureReviewView(store: server.frameStore).environmentObject(settings)
+                    CaptureReviewView(
+                        store: server.frameStore,
+                        onCleanupRecordingCache: { server.reset() }
+                    ).environmentObject(settings)
                 }
                 .sheet(isPresented: $showSettings) {
                     SettingsView().environmentObject(settings)

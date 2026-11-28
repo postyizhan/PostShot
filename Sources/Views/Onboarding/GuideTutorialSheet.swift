@@ -215,7 +215,7 @@ private struct TutorialPage {
             badgeIcon: "1.circle",
             previewTag: "支持单次最多选取 20 张截图",
             title: "选取连续截图",
-            body: "点击「选择截图」，从系统相册中按内容或顺序挑出同一页面截取的多张图片。"
+            body: "点击「从相册选图」，从系统相册中按内容或顺序挑出同一页面截取的多张图片。"
         ),
         TutorialPage(
             icon: "arrow.left.arrow.right.square",
@@ -256,7 +256,7 @@ private struct TutorialPage {
             badgeIcon: "1.circle",
             previewTag: "ReplayKit 屏幕录制扩展",
             title: "启动滚动录屏",
-            body: "点击「开始录屏」并选择「驿站截图」，倒计时结束后切换至你要截取的应用页面。"
+            body: "点击「滚动录屏」按钮并选择「驿站截图」，倒计时结束后切换至你要截取的应用页面。"
         ),
         TutorialPage(
             icon: "hand.draw",

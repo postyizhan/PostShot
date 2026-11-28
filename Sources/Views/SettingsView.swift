@@ -168,12 +168,16 @@ struct SettingsView: View {
     // MARK: - 5. Feedback
 
     private var feedbackSection: some View {
-        Section("交互与反馈") {
-            Toggle("界面轻音效", isOn: $settings.soundEnabled)
+        Section {
+            Toggle("录屏开录提示音", isOn: $settings.soundEnabled)
                 .tint(DesignTokens.toggleTint)
 
             Toggle("触觉反馈", isOn: $settings.hapticsEnabled)
                 .tint(DesignTokens.toggleTint)
+        } header: {
+            Text("交互与反馈")
+        } footer: {
+            Text("切出本软件录制且倒计时结束后，播放轻柔提示音告知可开始滚动；触觉反馈用于裁切刻度与拼接、保存结果提示。")
         }
     }
 
@@ -285,7 +289,7 @@ private struct LicenseDetailView: View {
             MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the \
             GNU Affero General Public License for more details.
 
-            Source code: https://github.com/PostShot/PostShot
+            Source code: https://github.com/postyizhan/PostShot
             License: GNU AGPL-3.0-or-later
             """)
             .font(.caption.monospaced())

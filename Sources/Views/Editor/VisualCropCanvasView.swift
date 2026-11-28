@@ -21,6 +21,7 @@ struct VisualCropCanvasView: View {
     @Binding var cropTab: CropAdjustTab
     var displayResultImage: UIImage? = nil
     var markup: EditorMarkupState = EditorMarkupState()
+    var hapticsEnabled: Bool = true
     var onPreviewSingle: (Int) -> Void = { _ in }
     var onOpenFrames: () -> Void = {}
 
@@ -72,7 +73,7 @@ struct VisualCropCanvasView: View {
         switch cropTab {
         case .top:
             if let first = model.images.first {
-                cropEdgeView(item: first, edge: .top, effectiveFraction: effectiveTopCrop, onBeginDrag: {
+                cropEdgeView(item: first, edge: .top, effectiveFraction: effectiveTopCrop, hapticsEnabled: hapticsEnabled, onBeginDrag: {
                     let start = effectiveTopCrop
                     if model.headerMode != .none { model.topCropFraction = start; model.headerMode = .none }
                 }, onUpdateFraction: { model.topCropFraction = $0 })
@@ -82,7 +83,7 @@ struct VisualCropCanvasView: View {
             } else { emptyState }
         case .bottom:
             if let last = model.images.last {
-                cropEdgeView(item: last, edge: .bottom, effectiveFraction: effectiveBottomCrop, onBeginDrag: {
+                cropEdgeView(item: last, edge: .bottom, effectiveFraction: effectiveBottomCrop, hapticsEnabled: hapticsEnabled, onBeginDrag: {
                     let start = effectiveBottomCrop
                     if model.keepFooter { model.bottomCropFraction = start; model.keepFooter = false }
                 }, onUpdateFraction: { model.bottomCropFraction = $0 })
@@ -102,11 +103,12 @@ struct VisualCropCanvasView: View {
 
     private func cropEdgeView(
         item: SelectedImage, edge: SingleEdgeCropOverlay.Edge,
-        effectiveFraction: Float, onBeginDrag: @escaping () -> Void, onUpdateFraction: @escaping (Float) -> Void
+        effectiveFraction: Float, hapticsEnabled: Bool,
+        onBeginDrag: @escaping () -> Void, onUpdateFraction: @escaping (Float) -> Void
     ) -> some View {
         VStack(spacing: 10) {
             Text("拖动裁切线调整范围").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-            cropCard(item: item, edge: edge, effectiveFraction: effectiveFraction,
+            cropCard(item: item, edge: edge, effectiveFraction: effectiveFraction, hapticsEnabled: hapticsEnabled,
                      onBeginDrag: onBeginDrag, onUpdateFraction: onUpdateFraction)
                 .frame(maxHeight: .infinity)
         }
@@ -129,7 +131,7 @@ struct VisualCropCanvasView: View {
     }
 
     private func cropCard(
-        item: SelectedImage, edge: SingleEdgeCropOverlay.Edge, effectiveFraction: Float,
+        item: SelectedImage, edge: SingleEdgeCropOverlay.Edge, effectiveFraction: Float, hapticsEnabled: Bool,
         onBeginDrag: @escaping () -> Void, onUpdateFraction: @escaping (Float) -> Void
     ) -> some View {
         Image(uiImage: displayThumbs[item.id] ?? UIImage(cgImage: item.cgImage))
@@ -137,8 +139,8 @@ struct VisualCropCanvasView: View {
             .overlay { CropMaskLayer(edge: edge, effectiveFraction: effectiveFraction, isDragging: isDraggingCrop) }
             .editorCanvasBeautify(markup)
             .overlay {
-                SingleEdgeCropOverlay(edge: edge, effectiveFraction: effectiveFraction, isDragging: $isDraggingCrop,
-                                      onBeginDrag: onBeginDrag, onUpdateFraction: onUpdateFraction)
+                SingleEdgeCropOverlay(edge: edge, effectiveFraction: effectiveFraction, hapticsEnabled: hapticsEnabled,
+                                      isDragging: $isDraggingCrop, onBeginDrag: onBeginDrag, onUpdateFraction: onUpdateFraction)
             }
             .padding(.horizontal, 24)
     }
@@ -238,6 +240,7 @@ private struct SingleEdgeCropOverlay: View {
 
     let edge: Edge
     let effectiveFraction: Float
+    let hapticsEnabled: Bool
     @Binding var isDragging: Bool
     let onBeginDrag: () -> Void
     let onUpdateFraction: (Float) -> Void
@@ -290,14 +293,18 @@ private struct SingleEdgeCropOverlay: View {
             .onChanged { value in
                 if !isDragging {
                     dragStartValue = effectiveFraction; isDragging = true
-                    onBeginDrag(); selectionHaptic.prepare()
+                    onBeginDrag()
+                    if hapticsEnabled { selectionHaptic.prepare() }
                 }
                 let start = dragStartValue ?? effectiveFraction
                 let delta = Float(value.translation.height / frameHeight)
                 let clamped = min(maxCrop, max(0, edge == .top ? (start + delta) : (start - delta)))
                 onUpdateFraction(clamped)
                 let pct = Int(round(clamped * 100))
-                if pct != lastTickPercent { lastTickPercent = pct; selectionHaptic.selectionChanged() }
+                if pct != lastTickPercent {
+                    lastTickPercent = pct
+                    if hapticsEnabled { selectionHaptic.selectionChanged() }
+                }
             }
             .onEnded { _ in isDragging = false; dragStartValue = nil; lastTickPercent = -1 }
     }

@@ -2,12 +2,13 @@
 import SwiftUI
 import UIKit
 
-/// Half/large sheet for configuring export format, quality, DPI, target album,
+/// Half/large sheet for configuring export format, quality, target album,
 /// saving to Photos, sharing, and optionally cleaning up source screenshots.
 struct ExportSheetView: View {
     let image: CGImage
     var sourceAssetIdentifiers: [String] = []
     var markup: EditorMarkupState = EditorMarkupState()
+    var onExportSucceeded: (() -> Void)? = nil
 
     @EnvironmentObject private var settings: AppSettings
     @Environment(\.dismiss) private var dismiss
@@ -34,9 +35,17 @@ struct ExportSheetView: View {
     @State private var showAlbumPicker = false
     @State private var shareURL: URL?
     @State private var isShowingShare = false
+    @State private var didCleanRecordingCache = false
+    @State private var hasHandledShareCompletion = false
     @State private var toastMessage: String?
     @State private var toastIsError = false
     @State private var toastTask: Task<Void, Never>?
+
+    static func shouldAutoSaveAfterShare(
+        saveOnShare: Bool, completed: Bool, alreadySaved: Bool, activityType: UIActivity.ActivityType?
+    ) -> Bool {
+        saveOnShare && completed && !alreadySaved && activityType != .saveToCameraRoll
+    }
 
     var body: some View {
         NavigationStack {
@@ -61,11 +70,18 @@ struct ExportSheetView: View {
         .tint(DesignTokens.ink)
         .overlay(alignment: .top) { toastOverlay }
         .sheet(isPresented: $showAlbumPicker) { AlbumPickerSheet(selectedAlbumName: $settings.targetAlbumName) }
-        .sheet(isPresented: $isShowingShare, onDismiss: handleShareDismiss) { if let shareURL { ShareSheet(items: [shareURL]) } }
+        .sheet(isPresented: $isShowingShare, onDismiss: handleShareDismiss) {
+            if let shareURL {
+                ShareSheet(items: [shareURL]) { activityType, completed, error in
+                    handleShareCompletion(activityType: activityType, completed: completed, error: error)
+                }
+            }
+        }
         .onAppear { loadInitialSettings(); if !MarkupExportRenderer.needsRendering(for: markup) { scheduleSizeEstimate() } }
         .onDisappear { estimateTask?.cancel(); renderTask?.cancel(); cleanupShareFile() }
         .onChange(of: selectedFormat) { _ in isSaved = false; scheduleSizeEstimate() }
         .onChange(of: quality) { _ in isSaved = false; scheduleSizeEstimate() }
+        .onChange(of: settings.targetAlbumName) { _ in isSaved = false }
         .task { await prepareExportPreview() }
         .presentationDetents([.fraction(0.64), .large]).presentationDragIndicator(.visible)
     }
@@ -86,15 +102,13 @@ struct ExportSheetView: View {
                 HStack(spacing: 8) {
                     Text(selectedFormat.shortName).capsuleLabelStyle()
                     if selectedFormat.supportsQuality {
-                        Text("\(Int((quality * 100).rounded()))%")
-                            .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                        Text("\(Int((quality * 100).rounded()))%").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                     }
                     if isEstimatingSize && estimatedByteCount == nil {
                         ProgressView().controlSize(.mini)
                     } else if let bytes = estimatedByteCount {
                         Text(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(.primary)
+                            .font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(.primary)
                             .opacity(isEstimatingSize ? 0.55 : 1)
                     }
                 }
@@ -107,62 +121,45 @@ struct ExportSheetView: View {
     private var thumbnailView: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(.tertiarySystemGroupedBackground))
-            if let previewThumb {
-                Image(uiImage: previewThumb).resizable().scaledToFit()
-                    .padding(4)
-            } else {
-                ProgressView().controlSize(.small)
-            }
+            if let previewThumb { Image(uiImage: previewThumb).resizable().scaledToFit().padding(4) }
+            else { ProgressView().controlSize(.small) }
         }
         .frame(width: 56, height: 72)
     }
 
     private var optionsCard: some View {
         VStack(spacing: 0) {
-            formatRow
-            if selectedFormat.supportsQuality { Divider().padding(.leading, 14); qualityRow }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("图片格式").font(.subheadline.weight(.medium))
+                Picker("图片格式", selection: $selectedFormat) { ForEach(ExportFormat.allCases) { Text($0.shortName).tag($0) } }
+                    .pickerStyle(.segmented)
+            }
+            .padding(14)
+            if selectedFormat.supportsQuality {
+                Divider().padding(.leading, 14)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("清晰度").font(.subheadline.weight(.medium))
+                        Spacer()
+                        Text("\(Int((quality * 100).rounded()))%").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    Slider(value: $quality, in: 0.1...1.0, step: 0.05).tint(DesignTokens.ink)
+                }
+                .padding(14)
+            }
             Divider().padding(.leading, 14)
-            albumRow
+            Button { showAlbumPicker = true } label: {
+                HStack {
+                    Text("目标相册").font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+                    Spacer()
+                    Text(settings.targetAlbumDisplayName).font(.subheadline).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                }
+                .padding(14).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
         .appleCard()
-    }
-
-    private var formatRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("图片格式").font(.subheadline.weight(.medium))
-            Picker("图片格式", selection: $selectedFormat) {
-                ForEach(ExportFormat.allCases) { Text($0.shortName).tag($0) }
-            }
-            .pickerStyle(.segmented)
-        }
-        .padding(14)
-    }
-
-    private var qualityRow: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("清晰度").font(.subheadline.weight(.medium))
-                Spacer()
-                Text("\(Int((quality * 100).rounded()))%")
-                    .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-            }
-            Slider(value: $quality, in: 0.1...1.0, step: 0.05)
-                .tint(DesignTokens.ink)
-        }
-        .padding(14)
-    }
-
-    private var albumRow: some View {
-        Button { showAlbumPicker = true } label: {
-            HStack {
-                Text("目标相册").font(.subheadline.weight(.medium)).foregroundStyle(.primary)
-                Spacer()
-                Text(settings.targetAlbumDisplayName).font(.subheadline).foregroundStyle(.secondary)
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-            }
-            .padding(14).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     private var actionButtons: some View {
@@ -239,50 +236,68 @@ struct ExportSheetView: View {
     }
 
     private func saveToPhotos() async {
-        isSaving = true
-        defer { isSaving = false }
+        isSaving = true; defer { isSaving = false }
         await ensureRenderedImage()
         if let renderErrorMessage { showToast(renderErrorMessage, isError: true); return }
-        let feedback = FeedbackManager(soundEnabled: settings.soundEnabled, hapticsEnabled: settings.hapticsEnabled)
+        await performPhotoSave(successPrefix: "已保存")
+    }
+
+    private func performPhotoSave(successPrefix: String) async {
+        let feedback = FeedbackManager(hapticsEnabled: settings.hapticsEnabled)
         let format = selectedFormat.imageFormat(quality: quality)
         do {
-            try await PhotoSaver.save(exportImage, format: format)
+            let outcome = try await PhotoSaver.save(exportImage, format: format, albumName: settings.targetAlbumName)
             feedback.success()
             withAnimation(AppleMotion.snappy) { isSaved = true }
-            showToast("已保存到相册")
-            maybeShowDeleteBar()
+            showToast(outcome.toastMessage(prefix: successPrefix, cleanedCache: handlePostExportCleanup()))
         } catch PhotoSaver.PhotoSaverError.authorizationDenied {
-            feedback.error()
-            showToast("没有相册权限，请在设置中开启", isError: true)
+            feedback.error(); showToast("没有相册权限，请在设置中开启", isError: true)
         } catch {
-            feedback.error()
-            showToast("保存失败：\(error.localizedDescription)", isError: true)
+            feedback.error(); showToast("保存失败：\(error.localizedDescription)", isError: true)
         }
     }
 
     private func shareImage() async {
-        isExporting = true
-        defer { isExporting = false }
-        cleanupShareFile()
-        await ensureRenderedImage()
+        isExporting = true; defer { isExporting = false }
+        cleanupShareFile(); await ensureRenderedImage()
         if let renderErrorMessage { showToast(renderErrorMessage, isError: true); return }
-        let cgImage = exportImage
-        let fmt = selectedFormat.imageFormat(quality: quality)
-        let ext = selectedFormat.fileExtension
+        let cgImage = exportImage, fmt = selectedFormat.imageFormat(quality: quality), ext = selectedFormat.fileExtension
         do {
-            let url = try await Task.detached(priority: .userInitiated) {
-                let data = try ImageExporter.export(cgImage, as: fmt)
-                return try ImageExporter.writeTemporaryFile(data, fileExtension: ext)
+            shareURL = try await Task.detached(priority: .userInitiated) {
+                try ImageExporter.writeTemporaryFile(try ImageExporter.export(cgImage, as: fmt), fileExtension: ext)
             }.value
-            shareURL = url
-            isShowingShare = true
-            if settings.saveStitchedOnShare { Task { try? await PhotoSaver.save(cgImage, format: fmt) } }
+            hasHandledShareCompletion = false; isShowingShare = true
         } catch {
             showToast("导出失败：\(error.localizedDescription)", isError: true)
         }
     }
 
-    private func handleShareDismiss() { cleanupShareFile(); maybeShowDeleteBar() }
+    private func handleShareCompletion(activityType: UIActivity.ActivityType?, completed: Bool, error: Error?) {
+        guard !hasHandledShareCompletion else { return }
+        hasHandledShareCompletion = true
+        let feedback = FeedbackManager(hapticsEnabled: settings.hapticsEnabled)
+        if let error { feedback.error(); showToast("分享失败：\(error.localizedDescription)", isError: true); return }
+        guard completed else { return }
+        if activityType == .saveToCameraRoll {
+            withAnimation(AppleMotion.snappy) { isSaved = true }; feedback.success()
+            if handlePostExportCleanup() { showToast("已保存到相册，已清理录屏缓存") }
+            return
+        }
+        if Self.shouldAutoSaveAfterShare(saveOnShare: settings.saveStitchedOnShare, completed: true, alreadySaved: isSaved, activityType: activityType) {
+            Task { await performPhotoSave(successPrefix: "已分享并保存") }
+        } else if handlePostExportCleanup() {
+            showToast("已分享，已清理录屏缓存")
+        }
+    }
+
+    private func handleShareDismiss() { cleanupShareFile() }
+
+    private func handlePostExportCleanup() -> Bool {
+        maybeShowDeleteBar()
+        guard settings.originalCleanupPolicy == .cleanAfterExport,
+              let onExportSucceeded, !didCleanRecordingCache else { return false }
+        didCleanRecordingCache = true; onExportSucceeded(); return true
+    }
 
     private func maybeShowDeleteBar() {
         guard settings.deleteOriginalsAfterExport, !sourceAssetIdentifiers.isEmpty else { return }
@@ -290,18 +305,19 @@ struct ExportSheetView: View {
     }
 
     private func deleteOriginals() async {
-        isDeletingOriginals = true
-        defer { isDeletingOriginals = false }
+        isDeletingOriginals = true; defer { isDeletingOriginals = false }
+        let feedback = FeedbackManager(hapticsEnabled: settings.hapticsEnabled)
         do {
             let count = try await PhotoSaver.deleteOriginalAssets(identifiers: sourceAssetIdentifiers)
+            feedback.success()
             withAnimation(AppleMotion.snappy) { showDeleteBar = false }
             showToast("已移入最近删除（\(count) 张）")
         } catch PhotoSaver.PhotoSaverError.deleteCancelled {
             showToast("已取消清理", isError: true)
         } catch PhotoSaver.PhotoSaverError.authorizationDenied {
-            showToast("需要相册读写权限", isError: true)
+            feedback.error(); showToast("需要相册读写权限", isError: true)
         } catch {
-            showToast("清理失败：\(error.localizedDescription)", isError: true)
+            feedback.error(); showToast("清理失败：\(error.localizedDescription)", isError: true)
         }
     }
 
