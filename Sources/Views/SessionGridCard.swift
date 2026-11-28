@@ -46,7 +46,7 @@ struct SessionGridCard: View {
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AppleCardPressButtonStyle())
         .task(id: "\(session.id)-\(displayScale)") {
             guard let firstID = session.items.first?.id else { return }
             let scale = max(1, displayScale)

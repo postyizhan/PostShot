@@ -4,7 +4,7 @@ import PhotosUI
 import SwiftUI
 
 /// Unified Home screen (拼图 tab): content-first 2-column auto-discovered screenshot gallery
-/// paired with a thumb-reachable floating PhotosPicker capsule.
+/// with navigation-bar and contextual PhotosPicker triggers.
 struct ContentView: View {
     @Binding var selectedTab: Int
 
@@ -33,18 +33,28 @@ struct ContentView: View {
         NavigationStack {
             mainScrollView
                 .background(Color(.systemGroupedBackground).ignoresSafeArea())
-                .navigationTitle("驿站截图")
+                .navigationTitle("拼图")
                 .toolbar {
-                    ToolbarItem(placement: .navigationBarTrailing) {
+                    ToolbarItemGroup(placement: .navigationBarTrailing) {
+                        PhotosPicker(
+                            selection: $model.pickerItems,
+                            maxSelectionCount: 20,
+                            matching: .images,
+                            photoLibrary: .shared()
+                        ) {
+                            Image(systemName: "plus")
+                                .foregroundStyle(.primary)
+                        }
+                        .disabled(model.isStitching)
+                        .opacity(model.isStitching ? 0.45 : 1)
+                        .accessibilityLabel("从相册选图")
+
                         Button { showSettings = true } label: {
                             Image(systemName: "gearshape")
                                 .foregroundStyle(.primary)
                         }
                         .accessibilityLabel("设置")
                     }
-                }
-                .safeAreaInset(edge: .bottom) {
-                    floatingPickerInset
                 }
                 .navigationDestination(isPresented: $showManualEditor) {
                     StitchEditorView(model: model, allowReselectPicker: true) {
@@ -103,31 +113,34 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - Floating Picker
+    // MARK: - Album Picker Helper
 
-    private var floatingPickerInset: some View {
-        HStack {
-            Spacer()
-            PhotosPicker(
-                selection: $model.pickerItems,
-                maxSelectionCount: 20,
-                matching: .images,
-                photoLibrary: .shared()
-            ) {
-                Label("从相册选图", systemImage: "photo.on.rectangle.angled")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(DesignTokens.onInk)
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 14)
-                    .background(DesignTokens.ink, in: Capsule())
-                    .shadow(color: Color.black.opacity(0.16), radius: 14, y: 6)
-            }
-            .disabled(model.isStitching)
-            .opacity(model.isStitching ? 0.45 : 1)
-            Spacer()
+    private func albumPickerButton(title: String, isPrimary: Bool) -> some View {
+        PhotosPicker(
+            selection: $model.pickerItems,
+            maxSelectionCount: 20,
+            matching: .images,
+            photoLibrary: .shared()
+        ) {
+            Text(title)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(isPrimary ? DesignTokens.onInk : .primary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 15)
+                .padding(.horizontal, 20)
+                .background(
+                    isPrimary ? DesignTokens.ink : Color(.secondarySystemGroupedBackground),
+                    in: Capsule()
+                )
+                .overlay {
+                    if !isPrimary {
+                        Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                    }
+                }
+                .contentShape(Capsule())
         }
-        .padding(.top, 4)
-        .padding(.bottom, 12)
+        .disabled(model.isStitching)
+        .opacity(model.isStitching ? 0.45 : 1)
     }
 
     // MARK: - Status Banners
@@ -137,7 +150,7 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("相册权限未开启")
                     .font(.subheadline.weight(.semibold))
-                Text("自动发现连续截屏与相册选图需要读取权限。")
+                Text("自动发现连续截屏需要相册读取权限；你仍可随时直接手动选图。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -149,8 +162,7 @@ struct ContentView: View {
                 }
                 .buttonStyle(AppleSecondaryButtonStyle())
 
-                Button("改用滚动录屏") { selectedTab = 1 }
-                    .buttonStyle(ApplePrimaryButtonStyle())
+                albumPickerButton(title: "从相册选图", isPrimary: true)
             }
         }
         .padding(16)
@@ -179,6 +191,7 @@ struct ContentView: View {
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: true, vertical: false)
+                .buttonStyle(AppleTactileButtonStyle())
                 .disabled(model.isStitching)
                 .confirmationDialog("清空已选截图？", isPresented: $showClearConfirm, titleVisibility: .visible) {
                     Button("清空截图", role: .destructive) { model.clear() }
@@ -191,6 +204,7 @@ struct ContentView: View {
                 .padding(.vertical, 7)
                 .background(DesignTokens.ink, in: Capsule())
                 .foregroundStyle(DesignTokens.onInk)
+                .buttonStyle(AppleTactileButtonStyle())
         }
         .padding(14)
         .appleCard()
@@ -234,14 +248,13 @@ struct ContentView: View {
     }
 
     private var emptyStateView: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 12) {
             AppleEmptyStateView(
                 systemImage: "rectangle.stack",
                 title: "暂无连续截屏",
-                subtitle: "连续截取同一页面 2 张以上会自动汇总在此，也可点击下方直接从相册选图。"
+                subtitle: "连续截取同一页面 2 张以上会自动汇总在此，也可直接从相册选图。"
             )
-            Button("改用滚动录屏") { selectedTab = 1 }
-                .buttonStyle(AppleGhostButtonStyle())
+            albumPickerButton(title: "从相册选图", isPrimary: true)
                 .frame(maxWidth: 240)
         }
         .frame(maxWidth: .infinity)
@@ -253,15 +266,14 @@ struct ContentView: View {
             AppleEmptyStateView(
                 systemImage: "photo.on.rectangle.angled",
                 title: "授权相册自动发现截图",
-                subtitle: "允许读取照片后会自动聚合连续截屏；暂不授权也可点击下方选图或改用录屏。"
+                subtitle: "允许读取照片后会自动聚合连续截屏；暂不授权也可直接从相册选图。"
             )
             VStack(spacing: 8) {
                 if photoStatus == .notDetermined {
                     Button("允许访问相册") { requestPhotosFromHome() }
                         .buttonStyle(ApplePrimaryButtonStyle())
                 }
-                Button("改用滚动录屏") { selectedTab = 1 }
-                    .buttonStyle(AppleSecondaryButtonStyle())
+                albumPickerButton(title: "从相册选图", isPrimary: false)
             }
             .frame(maxWidth: 280)
         }

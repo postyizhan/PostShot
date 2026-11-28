@@ -261,7 +261,7 @@ private struct RecordingDiagnosticsView: View {
     var body: some View {
         List {
             Section("本地回环桥接状态") {
-                LabeledContent("监听状态", value: bridgeServer.status)
+                LabeledContent("监听状态", value: bridgeServer.diagnosticStatus)
                 LabeledContent("已采集帧数", value: "\(bridgeServer.frameCount)")
                 LabeledContent("最后控制消息", value: bridgeServer.lastControl)
             }
