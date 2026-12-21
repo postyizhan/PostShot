@@ -191,6 +191,16 @@ final class CaptureStartGateBox: @unchecked Sendable {
         gate.broadcastDidFinish()
     }
 
+    @discardableResult
+    func finishBroadcast(matchingSessionID targetSessionID: UInt64) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard sessionID == targetSessionID, gate.isBroadcastActive else { return false }
+        stagedCountdownFrame = nil
+        gate.broadcastDidFinish()
+        return true
+    }
+
     func bumpSessionAndReset() -> UInt64 {
         lock.lock()
         defer { lock.unlock() }

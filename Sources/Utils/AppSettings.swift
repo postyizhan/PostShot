@@ -96,6 +96,7 @@ final class AppSettings: ObservableObject {
         static let targetAlbumName            = "settings.targetAlbumName"
         static let originalCleanupPolicy      = "settings.originalCleanupPolicy"
         static let removeScrollIndicatorByDefault = "settings.removeScrollIndicatorByDefault"
+        static let backgroundKeepAliveEnabled     = "settings.backgroundKeepAliveEnabled"
     }
 
     private let defaults: UserDefaults
@@ -127,6 +128,7 @@ final class AppSettings: ObservableObject {
         self.deleteOriginalsAfterExport = (resolvedPolicy != .keep)
 
         self.removeScrollIndicatorByDefault = defaults.object(forKey: Keys.removeScrollIndicatorByDefault) as? Bool ?? true
+        self.backgroundKeepAliveEnabled     = defaults.object(forKey: Keys.backgroundKeepAliveEnabled) as? Bool ?? false
     }
 
     // MARK: - Published properties (each persists on write via didSet)
@@ -190,6 +192,11 @@ final class AppSettings: ObservableObject {
 
     @Published var removeScrollIndicatorByDefault: Bool {
         didSet { defaults.set(removeScrollIndicatorByDefault, forKey: Keys.removeScrollIndicatorByDefault) }
+    }
+
+    /// Keeps silent audio running continuously so recordings can start from Control Center in the background.
+    @Published var backgroundKeepAliveEnabled: Bool {
+        didSet { defaults.set(backgroundKeepAliveEnabled, forKey: Keys.backgroundKeepAliveEnabled) }
     }
 
     // MARK: - Helpers

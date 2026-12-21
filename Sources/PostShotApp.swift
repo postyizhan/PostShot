@@ -25,7 +25,11 @@ struct PostShotApp: App {
             .tint(DesignTokens.ink)
             .environmentObject(settings)
             .environmentObject(bridgeServer)
+            .environmentObject(keepAlive)
             .onAppear(perform: appDidAppear)
+            .onChange(of: settings.backgroundKeepAliveEnabled) { enabled in
+                keepAlive.setAlwaysOn(enabled)
+            }
             .fullScreenCover(isPresented: $showOnboarding) {
                 OnboardingView { preferredTab in
                     if let preferredTab {
@@ -38,7 +42,7 @@ struct PostShotApp: App {
     }
 
     private func appDidAppear() {
-        keepAlive.start()
+        keepAlive.setAlwaysOn(settings.backgroundKeepAliveEnabled)
         bridgeServer.onBroadcastStarted = {
             if selectedTab != 1 { selectedTab = 1 }
         }
@@ -48,6 +52,9 @@ struct PostShotApp: App {
         }
         bridgeServer.onBroadcastFinished = {
             if selectedTab != 1 { selectedTab = 1 }
+        }
+        bridgeServer.onBroadcastActivityChanged = { [weak keepAlive] active in
+            keepAlive?.setBroadcastActive(active)
         }
         bridgeServer.start()
 

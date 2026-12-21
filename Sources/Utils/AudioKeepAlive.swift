@@ -1,10 +1,64 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import AVFoundation
 import Foundation
+import UIKit
 
-/// Keeps the host app alive in the background by playing continuous silent audio, and plays a
-/// subtle non-visual two-note readiness cue when ReplayKit finishes its 3-second countdown.
+/// Pure, deterministic policy controlling whether background silent audio keep-alive should run.
+struct KeepAlivePolicy: Equatable, Sendable {
+    /// Grace window after tapping the shutter so the ReplayKit sheet + 3-2-1 countdown can finish
+    /// even if the user switches away before the extension connects.
+    static let launchArmDuration: TimeInterval = 20.0
+
+    var alwaysOn: Bool = false
+    var isBroadcastActive: Bool = false
+    var armedUntil: TimeInterval?
+
+    mutating func setAlwaysOn(_ enabled: Bool) {
+        alwaysOn = enabled
+    }
+
+    mutating func armForLaunch(at now: TimeInterval, duration: TimeInterval = launchArmDuration) {
+        let clamped = max(0, duration)
+        guard clamped > 0 else { return }
+        let target = now + clamped
+        armedUntil = armedUntil.map { max($0, target) } ?? target
+    }
+
+    mutating func setBroadcastActive(_ active: Bool) {
+        isBroadcastActive = active
+        if !active {
+            armedUntil = nil
+        }
+    }
+
+    func shouldRun(at now: TimeInterval) -> Bool {
+        if alwaysOn || isBroadcastActive { return true }
+        guard let armedUntil else { return false }
+        return now < armedUntil
+    }
+}
+
+/// Keeps the host app alive in the background by playing continuous silent audio according to
+/// `KeepAlivePolicy`, recovers automatically from audio interruptions / route changes, and plays a
+/// subtle two-note readiness cue when ReplayKit's start gate opens.
 final class AudioKeepAlive: ObservableObject, @unchecked Sendable {
+    enum Status: Equatable, Sendable {
+        case stopped
+        case running
+        case interrupted
+        case failed(String)
+
+        var displayText: String {
+            switch self {
+            case .stopped: return "已关闭（按需）"
+            case .running: return "运行中"
+            case .interrupted: return "已中断，等待恢复"
+            case .failed(let msg): return "启动失败：\(msg)"
+            }
+        }
+    }
+
+    @Published private(set) var status: Status = .stopped
 
     private let audioQueue = DispatchQueue(
         label: "com.postshot.audio-keep-alive",
@@ -15,59 +69,223 @@ final class AudioKeepAlive: ObservableObject, @unchecked Sendable {
     private var silentBuffer: AVAudioPCMBuffer?
     private var cueBuffer: AVAudioPCMBuffer?
     private var isRunning = false
+    private var policy = KeepAlivePolicy()
+    private var armTimeoutWorkItem: DispatchWorkItem?
+    private var observers: [NSObjectProtocol] = []
 
-    /// Begins silent playback and activates the audio session. Idempotent.
+    init() {
+        registerObservers()
+    }
+
+    deinit {
+        for token in observers {
+            NotificationCenter.default.removeObserver(token)
+        }
+        armTimeoutWorkItem?.cancel()
+    }
+
+    // MARK: - Public Policy & Playback API
+
+    func setAlwaysOn(_ enabled: Bool) {
+        audioQueue.async { [weak self] in
+            guard let self else { return }
+            self.policy.setAlwaysOn(enabled)
+            self.reconcileOnQueue()
+        }
+    }
+
+    func armForBroadcastLaunch() {
+        audioQueue.async { [weak self] in
+            guard let self else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            self.policy.armForLaunch(at: now)
+            self.scheduleArmTimeoutOnQueue()
+            self.reconcileOnQueue()
+        }
+    }
+
+    func setBroadcastActive(_ active: Bool) {
+        audioQueue.async { [weak self] in
+            guard let self else { return }
+            self.policy.setBroadcastActive(active)
+            if !active {
+                self.armTimeoutWorkItem?.cancel()
+                self.armTimeoutWorkItem = nil
+            }
+            self.reconcileOnQueue()
+        }
+    }
+
+    /// Starts silent playback directly (idempotent). Prefer policy APIs for app lifecycle control.
     func start() {
         audioQueue.async { [weak self] in
             self?.startOnQueue()
         }
     }
 
-    /// Plays a short, gentle readiness chime mixed into the active background audio session so the
-    /// user knows ReplayKit's hidden 3-second countdown has ended without showing any on-screen UI.
+    /// Plays a short readiness chime mixed into the active background audio session.
     func playStartCue() {
         audioQueue.async { [weak self] in
             self?.playStartCueOnQueue()
         }
     }
 
-    /// Stops playback and deactivates the audio session. Idempotent.
+    /// Stops playback and deactivates the audio session (idempotent).
     func stop() {
         audioQueue.async { [weak self] in
-            self?.stopOnQueue()
+            guard let self else { return }
+            self.armTimeoutWorkItem?.cancel()
+            self.armTimeoutWorkItem = nil
+            self.stopOnQueue()
         }
     }
 
-    // MARK: - Serialized audioQueue operations
+    // MARK: - Serialized audioQueue Operations
 
-    private func startOnQueue() {
-        guard !isRunning else { return }
+    private func reconcileOnQueue() {
+        let now = ProcessInfo.processInfo.systemUptime
+        if policy.shouldRun(at: now) {
+            if !isHealthyRunningOnQueue() {
+                startOnQueue()
+            }
+        } else {
+            stopOnQueue()
+        }
+    }
+
+    private func scheduleArmTimeoutOnQueue() {
+        armTimeoutWorkItem?.cancel()
+        guard let armedUntil = policy.armedUntil else {
+            armTimeoutWorkItem = nil
+            return
+        }
+        let delay = max(0.05, armedUntil - ProcessInfo.processInfo.systemUptime + 0.05)
+        let item = DispatchWorkItem { [weak self] in
+            self?.armTimeoutWorkItem = nil
+            self?.reconcileOnQueue()
+        }
+        armTimeoutWorkItem = item
+        audioQueue.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    private func isHealthyRunningOnQueue() -> Bool {
+        isRunning && engine.isRunning && player.isPlaying
+    }
+
+    @discardableResult
+    private func startOnQueue() -> Bool {
+        if isHealthyRunningOnQueue() { return true }
         do {
             try configureSession(active: true)
             try startEngineLoop()
             isRunning = true
+            publishStatus(.running)
+            return true
         } catch {
             isRunning = false
+            publishStatus(.failed(error.localizedDescription))
+            return false
         }
     }
 
+    private func restartEngineOnQueue() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard policy.shouldRun(at: now) else {
+            stopOnQueue()
+            return
+        }
+        player.stop()
+        engine.stop()
+        isRunning = false
+        startOnQueue()
+    }
+
     private func playStartCueOnQueue() {
-        if !isRunning { startOnQueue() }
-        guard isRunning, let cue = cueBuffer, let silent = silentBuffer else { return }
-        player.scheduleBuffer(cue, at: nil, options: .interrupts, completionHandler: nil)
-        player.scheduleBuffer(silent, at: nil, options: .loops, completionHandler: nil)
+        let now = ProcessInfo.processInfo.systemUptime
+        let keepLooping = policy.shouldRun(at: now)
+        guard startOnQueue(), let cue = cueBuffer else { return }
+        if keepLooping, let silent = silentBuffer {
+            player.scheduleBuffer(cue, at: nil, options: .interrupts, completionHandler: nil)
+            player.scheduleBuffer(silent, at: nil, options: .loops, completionHandler: nil)
+        } else {
+            player.scheduleBuffer(cue, at: nil, options: .interrupts) { [weak self] in
+                self?.audioQueue.async {
+                    guard let self, !self.policy.shouldRun(at: ProcessInfo.processInfo.systemUptime) else { return }
+                    self.stopOnQueue()
+                }
+            }
+        }
         if !player.isPlaying { player.play() }
     }
 
     private func stopOnQueue() {
-        guard isRunning else { return }
-        player.stop()
-        engine.stop()
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        let hadActivity = isRunning || engine.isRunning || player.isPlaying
+        if hadActivity {
+            player.stop()
+            engine.stop()
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
         isRunning = false
+        publishStatus(.stopped)
     }
 
-    // MARK: - Setup
+    private func publishStatus(_ newStatus: Status) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.status != newStatus else { return }
+            self.status = newStatus
+        }
+    }
+
+    // MARK: - System Observers
+
+    private func registerObservers() {
+        let nc = NotificationCenter.default
+        observers.append(nc.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: nil
+        ) { [weak self] note in
+            let rawType = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            self?.audioQueue.async { [weak self] in
+                self?.handleInterruptionOnQueue(rawType: rawType)
+            }
+        })
+        observers.append(nc.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            self?.audioQueue.async { [weak self] in self?.recoverIfNeededOnQueue() }
+        })
+        observers.append(nc.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+        ) { [weak self] _ in
+            self?.audioQueue.async { [weak self] in self?.restartEngineOnQueue() }
+        })
+        for name in [UIApplication.willEnterForegroundNotification, UIApplication.didBecomeActiveNotification] {
+            observers.append(nc.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                self?.audioQueue.async { [weak self] in self?.recoverIfNeededOnQueue() }
+            })
+        }
+    }
+
+    private func handleInterruptionOnQueue(rawType: UInt?) {
+        guard let rawType, let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
+        switch type {
+        case .began:
+            isRunning = false
+            if policy.shouldRun(at: ProcessInfo.processInfo.systemUptime) {
+                publishStatus(.interrupted)
+            }
+        case .ended:
+            restartEngineOnQueue()
+        @unknown default:
+            break
+        }
+    }
+
+    private func recoverIfNeededOnQueue() {
+        guard policy.shouldRun(at: ProcessInfo.processInfo.systemUptime), !engine.isRunning else { return }
+        restartEngineOnQueue()
+    }
+
+    // MARK: - Engine Setup
 
     private func configureSession(active: Bool) throws {
         let session = AVAudioSession.sharedInstance()
@@ -75,8 +293,12 @@ final class AudioKeepAlive: ObservableObject, @unchecked Sendable {
         try session.setActive(active, options: .notifyOthersOnDeactivation)
     }
 
-    private enum KeepAliveError: Error {
+    private enum KeepAliveError: LocalizedError {
         case invalidAudioFormat
+
+        var errorDescription: String? {
+            "音频输出格式不可用"
+        }
     }
 
     private func startEngineLoop() throws {
@@ -89,6 +311,7 @@ final class AudioKeepAlive: ObservableObject, @unchecked Sendable {
         if player.engine == nil {
             engine.attach(player)
         }
+        engine.disconnectNodeOutput(player)
         engine.connect(player, to: engine.outputNode, format: format)
         try engine.start()
         player.scheduleBuffer(silent, at: nil, options: .loops, completionHandler: nil)
@@ -102,6 +325,12 @@ final class AudioKeepAlive: ObservableObject, @unchecked Sendable {
             return nil
         }
         buffer.frameLength = frameCount
+        if let floatData = buffer.floatChannelData {
+            let bytes = Int(frameCount) * MemoryLayout<Float>.size
+            for ch in 0..<Int(format.channelCount) {
+                memset(floatData[ch], 0, bytes)
+            }
+        }
         return buffer
     }
 

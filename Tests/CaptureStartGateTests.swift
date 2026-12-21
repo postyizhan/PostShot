@@ -130,4 +130,24 @@ final class CaptureStartGateTests: XCTestCase {
         XCTAssertEqual(drained?.payload, Data([0x02]))
         XCTAssertNil(box.drainStagedFrameIfOpen(at: 3.1), "Must drain staged frame only once")
     }
+
+    func testGateBoxFinishMatchingSessionIDIgnoresStaleSessions() {
+        let box = CaptureStartGateBox(waitForAppSwitch: true, extraDelaySeconds: 0, isHostForeground: true)
+        let first = box.startBroadcast(at: 1.0)
+        XCTAssertTrue(box.isBroadcastActive)
+
+        XCTAssertTrue(box.finishBroadcast(matchingSessionID: first.sessionID))
+        XCTAssertFalse(box.isBroadcastActive)
+        XCTAssertFalse(box.finishBroadcast(matchingSessionID: first.sessionID))
+
+        let second = box.startBroadcast(at: 5.0)
+        XCTAssertTrue(box.isBroadcastActive)
+        XCTAssertFalse(
+            box.finishBroadcast(matchingSessionID: first.sessionID),
+            "Stale session disconnect must not finish newer active session"
+        )
+        XCTAssertTrue(box.isBroadcastActive)
+        XCTAssertTrue(box.finishBroadcast(matchingSessionID: second.sessionID))
+        XCTAssertFalse(box.isBroadcastActive)
+    }
 }

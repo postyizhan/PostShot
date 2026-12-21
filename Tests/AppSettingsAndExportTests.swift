@@ -74,6 +74,7 @@ final class AppSettingsAndExportTests: XCTestCase {
         XCTAssertEqual(s.targetAlbumDisplayName, "所有照片")
         XCTAssertEqual(s.originalCleanupPolicy, .keep)
         XCTAssertTrue(s.removeScrollIndicatorByDefault)
+        XCTAssertFalse(s.backgroundKeepAliveEnabled)
     }
 
     @MainActor
@@ -87,6 +88,7 @@ final class AppSettingsAndExportTests: XCTestCase {
         s.targetAlbumName = "长截图"
         s.originalCleanupPolicy = .cleanAfterExport
         s.removeScrollIndicatorByDefault = false
+        s.backgroundKeepAliveEnabled = true
 
         let s2 = AppSettings(defaults: ud)
         XCTAssertEqual(s2.exportQuality, 0.62, accuracy: 0.0001)
@@ -95,6 +97,7 @@ final class AppSettingsAndExportTests: XCTestCase {
         XCTAssertEqual(s2.originalCleanupPolicy, .cleanAfterExport)
         XCTAssertTrue(s2.deleteOriginalsAfterExport)
         XCTAssertFalse(s2.removeScrollIndicatorByDefault)
+        XCTAssertTrue(s2.backgroundKeepAliveEnabled)
 
         s2.exportQuality = 0.01
         XCTAssertEqual(s2.exportQuality, 0.1, accuracy: 0.0001)

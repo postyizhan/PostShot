@@ -121,15 +121,18 @@ struct SettingsView: View {
 
     private var recordingAndFeedbackSection: some View {
         Section {
-            Toggle("切出本软件后自动开录", isOn: $bridgeServer.waitForAppSwitch)
+            Toggle("切出本软件后才开录", isOn: $bridgeServer.waitForAppSwitch)
                 .tint(DesignTokens.toggleTint)
 
-            Picker("开录缓冲延迟", selection: $bridgeServer.extraDelaySeconds) {
+            Picker("开录延迟", selection: $bridgeServer.extraDelaySeconds) {
                 ForEach(Self.delayOptions, id: \.self) { sec in
                     Text(sec == 0 ? "无延迟" : "\(sec) 秒").tag(sec)
                 }
             }
             .tint(.secondary)
+
+            Toggle("允许控制中心后台起录", isOn: $settings.backgroundKeepAliveEnabled)
+                .tint(DesignTokens.toggleTint)
 
             Toggle("录屏开录提示音", isOn: $settings.soundEnabled)
                 .tint(DesignTokens.toggleTint)
@@ -139,7 +142,7 @@ struct SettingsView: View {
         } header: {
             Text("滚动录屏与反馈")
         } footer: {
-            Text("切出本软件录制且倒计时结束后，播放轻柔提示音告知可开始滚动；触觉反馈用于裁切刻度与拼接、保存结果提示。")
+            Text("默认仅在点按录制按钮到录屏结束期间运行后台静音保活以节省电量；开启「允许控制中心后台起录」后会常驻保活，方便在其它 App 中直接从控制中心发起录屏。开录倒计时结束后播放提示音；触觉反馈用于裁切刻度与拼接、保存结果提示。")
         }
     }
 
@@ -241,13 +244,16 @@ struct SettingsView: View {
 
 // MARK: - Helper Subviews
 
-private struct RecordingDiagnosticsView: View {
+struct RecordingDiagnosticsView: View {
     @EnvironmentObject private var bridgeServer: FrameBridgeServer
+    @EnvironmentObject private var keepAlive: AudioKeepAlive
 
     var body: some View {
         List {
             Section("本地回环桥接状态") {
+                LabeledContent("当前阶段", value: bridgeServer.status)
                 LabeledContent("监听状态", value: bridgeServer.diagnosticStatus)
+                LabeledContent("后台保活", value: keepAlive.status.displayText)
                 LabeledContent("已采集帧数", value: "\(bridgeServer.frameCount)")
                 LabeledContent("最后控制消息", value: bridgeServer.lastControl)
             }

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import Foundation
-import Network
 import UIKit
 
 enum CapturePhase: Equatable {
@@ -30,9 +29,11 @@ final class FrameBridgeServer: ObservableObject {
     }
 
     let frameStore = CaptureFrameStore()
+    let gateBox: CaptureStartGateBox
     var onBroadcastStarted: (() -> Void)?
     var onBroadcastReady: (() -> Void)?
     var onBroadcastFinished: (() -> Void)?
+    var onBroadcastActivityChanged: ((Bool) -> Void)?
 
     @Published var waitForAppSwitch: Bool {
         didSet { persistAndSyncSettings() }
@@ -48,24 +49,32 @@ final class FrameBridgeServer: ObservableObject {
     @Published private(set) var lastControl = "(无)"
     @Published private(set) var isFinished = false
     @Published private(set) var recordingSessionToken = 0
+    /// Wall-clock time the current session first entered `.recording`, for the elapsed timer.
+    @Published private(set) var recordingStartedAt: Date?
 
     var frameCount: Int { previews.count }
+    var isBroadcastActive: Bool { gateBox.isBroadcastActive }
 
     private let userDefaults: UserDefaults
-    private let gateBox: CaptureStartGateBox
-    private let transport = Transport()
+    private let clock: @Sendable () -> TimeInterval
+    private let transport = FrameBridgeTransport()
     private var observers: [NSObjectProtocol] = []
     private var readyTimerTask: Task<Void, Never>?
     private var activeSessionID: UInt64 = 0
 
-    init(defaults: UserDefaults = .standard) {
+    init(
+        defaults: UserDefaults = .standard,
+        isHostForeground: Bool? = nil,
+        clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    ) {
         let waitSwitch = defaults.object(forKey: Keys.waitForAppSwitch) as? Bool ?? true
         let rawDelay = defaults.object(forKey: Keys.extraDelaySeconds) as? Int ?? 0
         let delay = [0, 1, 2, 3, 5].contains(rawDelay) ? rawDelay : 0
         self.userDefaults = defaults
+        self.clock = clock
         self.waitForAppSwitch = waitSwitch
         self.extraDelaySeconds = delay
-        let isFG = UIApplication.shared.applicationState != .background
+        let isFG = isHostForeground ?? (UIApplication.shared.applicationState != .background)
         self.gateBox = CaptureStartGateBox(
             waitForAppSwitch: waitSwitch, extraDelaySeconds: delay, isHostForeground: isFG
         )
@@ -87,10 +96,11 @@ final class FrameBridgeServer: ObservableObject {
 
     func stop() {
         readyTimerTask?.cancel()
+        readyTimerTask = nil
         transport.stop()
     }
 
-    /// Clears collected frames and disk files for a fresh recording (keeps listener running).
+    /// Clears collected frames and disk files for a fresh recording (restarts listener if needed).
     func reset() {
         readyTimerTask?.cancel()
         readyTimerTask = nil
@@ -99,7 +109,10 @@ final class FrameBridgeServer: ObservableObject {
         previews.removeAll()
         lastControl = "(无)"
         isFinished = false
+        recordingStartedAt = nil
         setPhase(.ready)
+        onBroadcastActivityChanged?(false)
+        transport.ensureListening()
     }
 
     // MARK: - Lifecycle & Gate Synchronization
@@ -113,7 +126,7 @@ final class FrameBridgeServer: ObservableObject {
         ]
         for (name, isFG) in pairs {
             observers.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.handleForegroundChange(isFG) }
+                MainActor.assumeIsolated { self?.handleForegroundChange(isFG) }
             })
         }
     }
@@ -121,7 +134,7 @@ final class FrameBridgeServer: ObservableObject {
     private func persistAndSyncSettings() {
         userDefaults.set(waitForAppSwitch, forKey: Keys.waitForAppSwitch)
         userDefaults.set(extraDelaySeconds, forKey: Keys.extraDelaySeconds)
-        let now = ProcessInfo.processInfo.systemUptime
+        let now = clock()
         if let scheduled = gateBox.updateSettings(
             waitForAppSwitch: waitForAppSwitch, extraDelaySeconds: extraDelaySeconds, at: now
         ) {
@@ -131,13 +144,17 @@ final class FrameBridgeServer: ObservableObject {
         }
     }
 
-    private func handleForegroundChange(_ isForeground: Bool) {
-        let now = ProcessInfo.processInfo.systemUptime
+    func handleForegroundChange(_ isForeground: Bool) {
+        if isForeground {
+            transport.ensureListening()
+        }
+        let now = clock()
         if let scheduled = gateBox.setHostForeground(isForeground, at: now) {
             scheduleReadyTimer(until: scheduled)
         } else {
             if isForeground && waitForAppSwitch {
                 readyTimerTask?.cancel()
+                readyTimerTask = nil
             }
             syncStatusFromGate()
         }
@@ -146,26 +163,31 @@ final class FrameBridgeServer: ObservableObject {
     private func scheduleReadyTimer(until readyAt: TimeInterval?) {
         readyTimerTask?.cancel()
         readyTimerTask = nil
-        syncStatusFromGate()
-        guard let readyAt else { return }
-        let remaining = readyAt - ProcessInfo.processInfo.systemUptime
-        guard remaining > 0 else { return }
-        readyTimerTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                let left = readyAt - ProcessInfo.processInfo.systemUptime
-                if left <= 0 { break }
-                self?.syncStatusFromGate()
-                let step = min(left + 0.02, 0.5)
-                try? await Task.sleep(nanoseconds: UInt64(step * 1_000_000_000))
+        if let readyAt {
+            let remaining = readyAt - clock()
+            if remaining > 0 {
+                // Assign task BEFORE calling syncStatusFromGate so mutual recursion is impossible.
+                readyTimerTask = Task { @MainActor [weak self] in
+                    while !Task.isCancelled {
+                        guard let now = self?.clock() else { return }
+                        let left = readyAt - now
+                        if left <= 0 { break }
+                        self?.syncStatusFromGate(allowReschedule: false)
+                        let step = min(left + 0.02, 0.5)
+                        try? await Task.sleep(nanoseconds: UInt64(step * 1_000_000_000))
+                    }
+                    guard !Task.isCancelled else { return }
+                    self?.readyTimerTask = nil
+                    self?.syncStatusFromGate(allowReschedule: false)
+                }
             }
-            guard !Task.isCancelled else { return }
-            self?.readyTimerTask = nil
-            self?.syncStatusFromGate()
         }
+        syncStatusFromGate(allowReschedule: false)
     }
 
     private func setPhase(_ phase: CapturePhase) {
         capturePhase = phase
+        if phase == .recording, recordingStartedAt == nil { recordingStartedAt = Date() }
         switch phase {
         case .ready: status = "准备就绪"
         case .waitingForSwitch: status = "已连接，请切换至目标页面"
@@ -177,8 +199,8 @@ final class FrameBridgeServer: ObservableObject {
         }
     }
 
-    private func syncStatusFromGate() {
-        let now = ProcessInfo.processInfo.systemUptime
+    func syncStatusFromGate(allowReschedule: Bool = true) {
+        let now = clock()
         let snapshot = gateBox.pollReadyAndPhase(at: now)
         if snapshot.shouldPlayCue {
             transport.flushStagedFrame(store: frameStore, gateBox: gateBox) { [weak self] event in
@@ -196,7 +218,9 @@ final class FrameBridgeServer: ObservableObject {
             let secs = max(1, Int(ceil(readyAt - now)))
             setPhase(.countingDown(seconds: secs))
             lastControl = "倒计时 \(secs)s"
-            if readyTimerTask == nil { scheduleReadyTimer(until: readyAt) }
+            if allowReschedule && readyTimerTask == nil {
+                scheduleReadyTimer(until: readyAt)
+            }
         case .recording:
             setPhase(.recording)
             lastControl = "录制进行中"
@@ -213,9 +237,10 @@ final class FrameBridgeServer: ObservableObject {
         activeSessionID = sessionID
         previews.removeAll()
         isFinished = false
+        recordingStartedAt = nil
     }
 
-    private func handleEvent(_ event: Transport.Event) {
+    func handleEvent(_ event: FrameBridgeTransport.Event) {
         switch event {
         case .state(let text):
             diagnosticStatus = text
@@ -233,6 +258,7 @@ final class FrameBridgeServer: ObservableObject {
             guard sessionID >= activeSessionID else { return }
             adoptSession(sessionID)
             onBroadcastStarted?()
+            onBroadcastActivityChanged?(true)
             scheduleReadyTimer(until: readyAt)
         case .frameStored(let sessionID, let index, let thumbnail):
             guard sessionID >= activeSessionID else { return }
@@ -241,7 +267,21 @@ final class FrameBridgeServer: ObservableObject {
             syncStatusFromGate()
         case .control(let raw):
             handleControl(raw)
+        case .unexpectedDisconnect(let sessionID, let reason):
+            handleUnexpectedDisconnect(sessionID: sessionID, reason: reason)
         }
+    }
+
+    private func handleUnexpectedDisconnect(sessionID: UInt64, reason: String) {
+        guard sessionID >= activeSessionID else { return }
+        readyTimerTask?.cancel()
+        readyTimerTask = nil
+        isFinished = false
+        recordingStartedAt = nil
+        diagnosticStatus = "扩展意外断开（\(reason)）"
+        lastControl = "连接意外中断（已收 \(previews.count) 帧）"
+        setPhase(.error("录屏连接意外中断，请重置后重试"))
+        onBroadcastActivityChanged?(false)
     }
 
     private func handleControl(_ raw: String) {
@@ -252,137 +292,10 @@ final class FrameBridgeServer: ObservableObject {
             lastControl = "已完成（采集 \(previews.count) 帧）"
             isFinished = true
             if previews.count >= 2 { recordingSessionToken &+= 1 }
+            onBroadcastActivityChanged?(false)
             onBroadcastFinished?()
         } else {
             lastControl = raw.isEmpty ? "(空)" : raw
-        }
-    }
-}
-
-/// Serial-queue-isolated socket listener and per-connection decoder state so `NWConnection`
-/// never crosses `@MainActor` boundaries on iOS 16.
-private final class Transport: @unchecked Sendable {
-    enum Event: Sendable {
-        case state(String)
-        case error(diagnostic: String, message: String)
-        case connected
-        case started(sessionID: UInt64, readyAt: TimeInterval?)
-        case frameStored(sessionID: UInt64, index: Int, thumbnail: UIImage)
-        case control(String)
-    }
-
-    private let queue = DispatchQueue(label: "com.postshot.bridge.server", qos: .userInitiated)
-    private var listener: NWListener?
-    private var sessions: [ObjectIdentifier: (conn: NWConnection, decoder: FrameProtocol.Decoder)] = [:]
-
-    func start(store: CaptureFrameStore, gateBox: CaptureStartGateBox, onEvent: @escaping @Sendable (Event) -> Void) {
-        queue.async { [weak self] in self?.startListener(store: store, gateBox: gateBox, onEvent: onEvent) }
-    }
-
-    func stop() {
-        queue.async { [weak self] in
-            guard let self else { return }
-            self.listener?.cancel()
-            self.listener = nil
-            self.sessions.values.forEach { $0.conn.cancel() }
-            self.sessions.removeAll()
-        }
-    }
-
-    func flushStagedFrame(store: CaptureFrameStore, gateBox: CaptureStartGateBox, onEvent: @escaping @Sendable (Event) -> Void) {
-        queue.async {
-            let now = ProcessInfo.processInfo.systemUptime
-            guard let drained = gateBox.drainStagedFrameIfOpen(at: now),
-                  let saved = store.append(drained.payload) else { return }
-            onEvent(.frameStored(sessionID: drained.sessionID, index: saved.index, thumbnail: saved.thumbnail))
-        }
-    }
-
-    private func startListener(store: CaptureFrameStore, gateBox: CaptureStartGateBox, onEvent: @escaping @Sendable (Event) -> Void) {
-        guard listener == nil else { return }
-        do {
-            let params = NWParameters.tcp
-            params.acceptLocalOnly = true
-            let listener = try NWListener(using: params, on: NWEndpoint.Port(rawValue: FrameBridge.port)!)
-            self.listener = listener
-            onEvent(.state("启动中…"))
-            listener.stateUpdateHandler = { state in
-                switch state {
-                case .ready: onEvent(.state("监听中 (127.0.0.1:\(FrameBridge.port))"))
-                case .failed(let err):
-                    onEvent(.error(diagnostic: "监听失败：\(err.localizedDescription)", message: "录制监听启动失败"))
-                case .cancelled: onEvent(.state("已停止"))
-                default: break
-                }
-            }
-            listener.newConnectionHandler = { [weak self] conn in
-                self?.accept(conn, store: store, gateBox: gateBox, onEvent: onEvent)
-            }
-            listener.start(queue: queue)
-        } catch {
-            onEvent(.error(diagnostic: "无法创建监听：\(error.localizedDescription)", message: "无法创建录制服务"))
-        }
-    }
-
-    private func accept(_ conn: NWConnection, store: CaptureFrameStore, gateBox: CaptureStartGateBox, onEvent: @escaping @Sendable (Event) -> Void) {
-        let id = ObjectIdentifier(conn)
-        sessions[id] = (conn, FrameProtocol.Decoder())
-        onEvent(.connected)
-        conn.stateUpdateHandler = { [weak self] state in
-            if case .failed = state { self?.sessions.removeValue(forKey: id) }
-            if case .cancelled = state { self?.sessions.removeValue(forKey: id) }
-        }
-        conn.start(queue: queue)
-        receiveLoop(id: id, store: store, gateBox: gateBox, onEvent: onEvent)
-    }
-
-    private func receiveLoop(id: ObjectIdentifier, store: CaptureFrameStore, gateBox: CaptureStartGateBox, onEvent: @escaping @Sendable (Event) -> Void) {
-        guard let conn = sessions[id]?.conn else { return }
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
-            guard let self, let entry = self.sessions[id] else { return }
-            if let data, !data.isEmpty {
-                do {
-                    for msg in try entry.decoder.push(data) {
-                        self.route(msg, store: store, gateBox: gateBox, onEvent: onEvent)
-                    }
-                } catch {
-                    entry.decoder.reset()
-                    entry.conn.cancel()
-                    self.sessions.removeValue(forKey: id)
-                    onEvent(.error(diagnostic: "协议解码错误，连接已重置", message: "数据传输异常，请重试"))
-                    return
-                }
-            }
-            if error == nil && !isComplete {
-                self.receiveLoop(id: id, store: store, gateBox: gateBox, onEvent: onEvent)
-            } else {
-                entry.conn.cancel()
-                self.sessions.removeValue(forKey: id)
-            }
-        }
-    }
-
-    private func route(_ msg: FrameProtocol.Message, store: CaptureFrameStore, gateBox: CaptureStartGateBox, onEvent: @escaping @Sendable (Event) -> Void) {
-        switch msg.type {
-        case .frame:
-            let now = ProcessInfo.processInfo.systemUptime
-            if let accepted = gateBox.receiveFrame(msg.payload, at: now) {
-                for payload in accepted.payloads {
-                    if let saved = store.append(payload) {
-                        onEvent(.frameStored(sessionID: accepted.sessionID, index: saved.index, thumbnail: saved.thumbnail))
-                    }
-                }
-            }
-        case .control:
-            let text = String(data: msg.payload, encoding: .utf8) ?? ""
-            if text == "started" {
-                store.reset()
-                let started = gateBox.startBroadcast(at: ProcessInfo.processInfo.systemUptime)
-                onEvent(.started(sessionID: started.sessionID, readyAt: started.readyAt))
-            } else {
-                if text.hasPrefix("finished") { gateBox.finishBroadcast() }
-                onEvent(.control(text))
-            }
         }
     }
 }
