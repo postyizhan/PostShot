@@ -161,7 +161,7 @@ struct MarkupSubSelectorPill: View {
 /// Contextual floating Liquid Glass crop mode selector (`无眉头 | 仅标题栏 | 完整顶部` or `隐藏底栏 | 保留底栏`).
 struct EditorCropOptionsDock: View {
     let cropTab: CropAdjustTab
-    @ObservedObject var model: StitchViewModel
+    @Bindable var model: StitchViewModel
 
     var body: some View {
         if !model.images.isEmpty {
@@ -230,7 +230,7 @@ struct EditorBeautifyDock: View {
 
 /// Complete bottom-thumb-zone stack in Unified Edit Mode (contextual options, secondary tabs, primary 3-tab pill).
 struct EditorEditBottomDock: View {
-    @ObservedObject var model: StitchViewModel
+    var model: StitchViewModel
     @Binding var editTab: EditorPrimaryTab
     @Binding var cropTab: CropAdjustTab
     @Binding var activeMarkupTool: EditorTool?

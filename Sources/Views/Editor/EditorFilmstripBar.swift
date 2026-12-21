@@ -6,7 +6,7 @@ import UIKit
 
 /// Half-sheet for inspecting, reordering, removing, and re-picking source screenshots.
 struct SourceFramesSheet: View {
-    @ObservedObject var model: StitchViewModel
+    @Bindable var model: StitchViewModel
     @Binding var selectedIndex: Int
     var allowReselectPicker: Bool
     var onPreviewSingle: (Int) -> Void

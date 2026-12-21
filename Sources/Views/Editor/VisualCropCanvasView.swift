@@ -17,7 +17,7 @@ enum CropAdjustTab: String, CaseIterable, Identifiable {
 
 /// Focused Light/Dark adaptive canvas for top header, bottom footer crop adjustments, and segment editing.
 struct VisualCropCanvasView: View {
-    @ObservedObject var model: StitchViewModel
+    var model: StitchViewModel
     @Binding var cropTab: CropAdjustTab
     var displayResultImage: UIImage? = nil
     var markup: EditorMarkupState = EditorMarkupState()
@@ -264,7 +264,7 @@ private struct SingleEdgeCropOverlay: View {
 /// Compact Apple warning card displaying the two failing adjacent frames with 1-tap recovery actions.
 struct SeamFailureRecoveryView: View {
     let seam: StitchSeam
-    @ObservedObject var model: StitchViewModel
+    var model: StitchViewModel
     var onOpenFrames: () -> Void
 
     var body: some View {

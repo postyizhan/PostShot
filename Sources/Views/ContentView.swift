@@ -8,8 +8,8 @@ import SwiftUI
 struct ContentView: View {
     @Binding var selectedTab: Int
 
-    @StateObject private var model = StitchViewModel(autoSuggestCrop: true)
-    @StateObject private var autoModel = AutoStitchViewModel()
+    @State private var model = StitchViewModel(autoSuggestCrop: true)
+    @State private var autoModel = AutoStitchViewModel()
     @State private var preparedAutoModel: StitchViewModel?
     @State private var showManualEditor = false
     @State private var showAutoEditor = false
@@ -17,9 +17,9 @@ struct ContentView: View {
     @State private var showClearConfirm = false
     @State private var photoStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
 
-    @EnvironmentObject private var settings: AppSettings
-    @EnvironmentObject private var bridgeServer: FrameBridgeServer
-    @EnvironmentObject private var keepAlive: AudioKeepAlive
+    @Environment(AppSettings.self) private var settings
+    @Environment(FrameBridgeServer.self) private var bridgeServer
+    @Environment(AudioKeepAlive.self) private var keepAlive
     @Environment(\.scenePhase) private var scenePhase
 
     private let gridColumns = [
@@ -62,14 +62,14 @@ struct ContentView: View {
                     StitchEditorView(model: model, allowReselectPicker: true, onClose: {
                         showManualEditor = false
                     })
-                    .environmentObject(settings)
+                    .environment(settings)
                 }
                 .navigationDestination(isPresented: $showAutoEditor) { autoEditorDestination }
                 .sheet(isPresented: $showSettings) {
                     SettingsView()
-                        .environmentObject(settings)
-                        .environmentObject(bridgeServer)
-                        .environmentObject(keepAlive)
+                        .environment(settings)
+                        .environment(bridgeServer)
+                        .environment(keepAlive)
                 }
                 .overlay {
                     if autoModel.isPreparingSession { preparingOverlay }
@@ -114,7 +114,7 @@ struct ContentView: View {
             StitchEditorView(model: prepared, allowReselectPicker: false, onClose: {
                 showAutoEditor = false
             })
-            .environmentObject(settings)
+            .environment(settings)
         }
     }
 

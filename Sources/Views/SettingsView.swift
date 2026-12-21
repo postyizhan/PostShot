@@ -5,9 +5,9 @@ import UIKit
 
 /// Pure-typography Apple-native settings sheet accessible from every tab.
 struct SettingsView: View {
-    @EnvironmentObject private var settings: AppSettings
-    @EnvironmentObject private var bridgeServer: FrameBridgeServer
-    @EnvironmentObject private var keepAlive: AudioKeepAlive
+    @Environment(AppSettings.self) private var settings
+    @Environment(FrameBridgeServer.self) private var bridgeServer
+    @Environment(AudioKeepAlive.self) private var keepAlive
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
@@ -19,6 +19,7 @@ struct SettingsView: View {
     private static let delayOptions = [0, 1, 2, 3, 5]
 
     var body: some View {
+        @Bindable var settings = settings
         NavigationStack {
             List {
                 exportAndCleanupSection
@@ -37,7 +38,7 @@ struct SettingsView: View {
             }
             .fullScreenCover(isPresented: $showOnboarding) {
                 OnboardingView()
-                    .environmentObject(settings)
+                    .environment(settings)
             }
             .sheet(item: $tutorialMode) { mode in
                 GuideTutorialSheet(mode: mode)
@@ -56,7 +57,8 @@ struct SettingsView: View {
     // MARK: - 1. Export & Cleanup
 
     private var exportAndCleanupSection: some View {
-        Section {
+        @Bindable var settings = settings
+        return Section {
             Picker("默认格式", selection: $settings.defaultExportFormat) {
                 ForEach(ExportFormat.allCases) { format in
                     Text(format.displayName).tag(format)
@@ -103,7 +105,8 @@ struct SettingsView: View {
     }
 
     private var exportQualityRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        @Bindable var settings = settings
+        return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("图片质量")
                 Spacer()
@@ -121,7 +124,9 @@ struct SettingsView: View {
     // MARK: - 2. Recording & Feedback
 
     private var recordingAndFeedbackSection: some View {
-        Section {
+        @Bindable var settings = settings
+        @Bindable var bridgeServer = bridgeServer
+        return Section {
             Toggle("切出本软件后才开录", isOn: $bridgeServer.waitForAppSwitch)
                 .tint(DesignTokens.toggleTint)
                 .disabled(bridgeServer.isBroadcastActive)
@@ -201,8 +206,8 @@ struct SettingsView: View {
 
             NavigationLink("录制连接诊断") {
                 RecordingDiagnosticsView()
-                    .environmentObject(bridgeServer)
-                    .environmentObject(keepAlive)
+                    .environment(bridgeServer)
+                    .environment(keepAlive)
             }
 
             LabeledContent("版本") {
@@ -250,8 +255,8 @@ struct SettingsView: View {
 // MARK: - Helper Subviews
 
 struct RecordingDiagnosticsView: View {
-    @EnvironmentObject private var bridgeServer: FrameBridgeServer
-    @EnvironmentObject private var keepAlive: AudioKeepAlive
+    @Environment(FrameBridgeServer.self) private var bridgeServer
+    @Environment(AudioKeepAlive.self) private var keepAlive
 
     var body: some View {
         List {

@@ -6,12 +6,12 @@ import UIKit
 /// and a "last recording" card. Finished recordings are prepared in place and pushed straight
 /// into the editor.
 struct CaptureView: View {
-    @ObservedObject var server: FrameBridgeServer
-    @EnvironmentObject private var settings: AppSettings
-    @EnvironmentObject private var keepAlive: AudioKeepAlive
+    var server: FrameBridgeServer
+    @Environment(AppSettings.self) private var settings
+    @Environment(AudioKeepAlive.self) private var keepAlive
     @Environment(\.scenePhase) private var scenePhase
 
-    @StateObject private var loader = CaptureSessionLoader()
+    @State private var loader = CaptureSessionLoader()
     @State private var showEditor = false
     @State private var showSettings = false
     @State private var showPolicySheet = false
@@ -39,14 +39,14 @@ struct CaptureView: View {
                 .navigationDestination(isPresented: $showEditor) { editorDestination }
                 .navigationDestination(isPresented: $showDiagnostics) {
                     RecordingDiagnosticsView()
-                        .environmentObject(server)
-                        .environmentObject(keepAlive)
+                        .environment(server)
+                        .environment(keepAlive)
                 }
                 .sheet(isPresented: $showSettings) {
                     SettingsView()
-                        .environmentObject(settings)
-                        .environmentObject(server)
-                        .environmentObject(keepAlive)
+                        .environment(settings)
+                        .environment(server)
+                        .environment(keepAlive)
                 }
                 .sheet(isPresented: $showPolicySheet) { CapturePolicySheet(server: server) }
                 .sheet(item: $previewItem) { item in
@@ -216,7 +216,7 @@ struct CaptureView: View {
                 onClose: { showEditor = false },
                 onExportSucceeded: { server.reset() }
             )
-            .environmentObject(settings)
+            .environment(settings)
         }
     }
 

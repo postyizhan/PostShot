@@ -177,7 +177,7 @@ struct PreviewTitleCapsule: View {
 
 /// Top-right overflow menu in Preview mode (`管理原图`, `去除右侧滚动条`, `恢复自动裁剪`).
 struct PreviewMoreMenu: View {
-    @ObservedObject var model: StitchViewModel
+    var model: StitchViewModel
     let onManageFrames: () -> Void
 
     var body: some View {

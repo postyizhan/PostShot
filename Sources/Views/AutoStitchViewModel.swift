@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import SwiftUI
+import Observation
 import Photos
 
 /// Drives the Tailor-style auto-discovery flow: request read access, fetch screenshots, cluster
 /// them into sessions, and load a session's full-resolution frames into `StitchViewModel`.
 @MainActor
-final class AutoStitchViewModel: ObservableObject {
+@Observable
+final class AutoStitchViewModel {
 
     enum DiscoveryState: Equatable {
         case idle
@@ -15,10 +17,10 @@ final class AutoStitchViewModel: ObservableObject {
         case loaded([ScreenshotGrouping.ScreenshotSession])
     }
 
-    @Published private(set) var state: DiscoveryState = .idle
-    @Published var isPreparingSession = false
-    @Published var isShowingError = false
-    @Published private(set) var errorMessage: String?
+    private(set) var state: DiscoveryState = .idle
+    var isPreparingSession = false
+    var isShowingError = false
+    private(set) var errorMessage: String?
 
     func discover() async {
         if case .loaded = state { } else { state = .loading }

@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import SwiftUI
+import Observation
 import UIKit
 
 /// Orchestrates off-main-thread CoreImage preview layer precomputation and Vision auto-redaction scans.
 @MainActor
-final class EditorRedactController: ObservableObject {
-    @Published private(set) var mosaicPreviewImage: UIImage?
-    @Published private(set) var blurPreviewImage: UIImage?
-    @Published private(set) var isScanningRedact: Bool = false
+@Observable
+final class EditorRedactController {
+    private(set) var mosaicPreviewImage: UIImage?
+    private(set) var blurPreviewImage: UIImage?
+    private(set) var isScanningRedact: Bool = false
 
-    private var lastPreviewImageID: ObjectIdentifier?
-    private var lastScannedResultID: UUID?
-    private var previewTask: Task<Void, Never>?
-    private var scanTask: Task<Void, Never>?
+    @ObservationIgnored private var lastPreviewImageID: ObjectIdentifier?
+    @ObservationIgnored private var lastScannedResultID: UUID?
+    @ObservationIgnored private var previewTask: Task<Void, Never>?
+    @ObservationIgnored private var scanTask: Task<Void, Never>?
 
     func cancelAll() {
         previewTask?.cancel()

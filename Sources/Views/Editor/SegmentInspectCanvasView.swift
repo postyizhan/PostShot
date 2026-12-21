@@ -5,7 +5,7 @@ import UIKit
 
 /// Interactive stitched-canvas view for inspecting, previewing, replacing, or deleting individual segments.
 struct SegmentInspectCanvasView: View {
-    @ObservedObject var model: StitchViewModel
+    var model: StitchViewModel
     let displayResultImage: UIImage?
     var markup: EditorMarkupState = EditorMarkupState()
     let onPreviewSingle: (Int) -> Void

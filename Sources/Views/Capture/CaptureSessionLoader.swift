@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import Observation
 import SwiftUI
 
 /// Prepares a finished recording for the editor in place (keyframe extraction + fixed-bar
 /// detection) so the studio can show progress on the shutter instead of a blank loading page.
 /// Caches the prepared model per recording session so returning to the editor keeps edits.
 @MainActor
-final class CaptureSessionLoader: ObservableObject {
-    @Published private(set) var isProcessing = false
-    @Published private(set) var preparedModel: StitchViewModel?
-    @Published var errorMessage: String?
+@Observable
+final class CaptureSessionLoader {
+    private(set) var isProcessing = false
+    private(set) var preparedModel: StitchViewModel?
+    var errorMessage: String?
 
-    private var preparedToken: Int?
-    private var inFlightToken: Int?
-    private var task: Task<Void, Never>?
+    @ObservationIgnored private var preparedToken: Int?
+    @ObservationIgnored private var inFlightToken: Int?
+    @ObservationIgnored private var task: Task<Void, Never>?
 
     func prepare(store: CaptureFrameStore, token: Int, onReady: @escaping () -> Void) {
         if preparedModel != nil, preparedToken == token {

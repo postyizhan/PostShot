@@ -28,7 +28,7 @@ struct ExportSheetView: View {
     var markup: EditorMarkupState = EditorMarkupState()
     var onExportSucceeded: (() -> Void)? = nil
 
-    @EnvironmentObject private var settings: AppSettings
+    @Environment(AppSettings.self) private var settings
     @Environment(\.dismiss) private var dismiss
 
     @State private var draft = ExportDraftOptions()

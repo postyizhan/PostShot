@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import Foundation
-import Combine
+import Observation
 import CoreGraphics
 
 /// Maps the three user-facing export format choices to `ImageExporter.ImageFormat`.
@@ -83,7 +83,8 @@ enum OriginalCleanupPolicy: String, CaseIterable, Identifiable, Codable {
 ///
 /// Pass a custom `UserDefaults` for unit tests (e.g. `UserDefaults(suiteName: "test")`).
 @MainActor
-final class AppSettings: ObservableObject {
+@Observable
+final class AppSettings {
 
     private enum Keys {
         static let hasCompletedOnboarding     = "settings.hasCompletedOnboarding"
@@ -99,8 +100,8 @@ final class AppSettings: ObservableObject {
         static let backgroundKeepAliveEnabled     = "settings.backgroundKeepAliveEnabled"
     }
 
-    private let defaults: UserDefaults
-    private var isSyncingCleanup = false
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var isSyncingCleanup = false
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -131,14 +132,14 @@ final class AppSettings: ObservableObject {
         self.backgroundKeepAliveEnabled     = defaults.object(forKey: Keys.backgroundKeepAliveEnabled) as? Bool ?? false
     }
 
-    // MARK: - Published properties (each persists on write via didSet)
+    // MARK: - Observable properties (each persists on write via didSet)
 
-    @Published var hasCompletedOnboarding: Bool {
+    var hasCompletedOnboarding: Bool {
         didSet { defaults.set(hasCompletedOnboarding, forKey: Keys.hasCompletedOnboarding) }
     }
 
     /// After saving or sharing, offer to move the source screenshots to Recently Deleted.
-    @Published var deleteOriginalsAfterExport: Bool {
+    var deleteOriginalsAfterExport: Bool {
         didSet {
             defaults.set(deleteOriginalsAfterExport, forKey: Keys.deleteOriginalsAfterExport)
             syncPolicyFromDeleteFlag()
@@ -146,25 +147,25 @@ final class AppSettings: ObservableObject {
     }
 
     /// When sharing, also save a copy to the photo album.
-    @Published var saveStitchedOnShare: Bool {
+    var saveStitchedOnShare: Bool {
         didSet { defaults.set(saveStitchedOnShare, forKey: Keys.saveStitchedOnShare) }
     }
 
-    @Published var defaultExportFormat: ExportFormat {
+    var defaultExportFormat: ExportFormat {
         didSet { defaults.set(defaultExportFormat.rawValue, forKey: Keys.defaultExportFormat) }
     }
 
     /// Plays a brief cue when screen-recording broadcast becomes ready.
-    @Published var soundEnabled: Bool {
+    var soundEnabled: Bool {
         didSet { defaults.set(soundEnabled, forKey: Keys.soundEnabled) }
     }
 
     /// Triggers light haptic feedback for key user interactions.
-    @Published var hapticsEnabled: Bool {
+    var hapticsEnabled: Bool {
         didSet { defaults.set(hapticsEnabled, forKey: Keys.hapticsEnabled) }
     }
 
-    @Published var exportQuality: Double {
+    var exportQuality: Double {
         didSet {
             let clamped = Self.clampQuality(exportQuality)
             if exportQuality != clamped {
@@ -175,7 +176,7 @@ final class AppSettings: ObservableObject {
         }
     }
 
-    @Published var targetAlbumName: String {
+    var targetAlbumName: String {
         didSet { defaults.set(targetAlbumName, forKey: Keys.targetAlbumName) }
     }
 
@@ -183,19 +184,19 @@ final class AppSettings: ObservableObject {
         targetAlbumName.isEmpty ? "所有照片" : targetAlbumName
     }
 
-    @Published var originalCleanupPolicy: OriginalCleanupPolicy {
+    var originalCleanupPolicy: OriginalCleanupPolicy {
         didSet {
             defaults.set(originalCleanupPolicy.rawValue, forKey: Keys.originalCleanupPolicy)
             syncDeleteFlagFromPolicy()
         }
     }
 
-    @Published var removeScrollIndicatorByDefault: Bool {
+    var removeScrollIndicatorByDefault: Bool {
         didSet { defaults.set(removeScrollIndicatorByDefault, forKey: Keys.removeScrollIndicatorByDefault) }
     }
 
     /// Keeps silent audio running continuously so recordings can start from Control Center in the background.
-    @Published var backgroundKeepAliveEnabled: Bool {
+    var backgroundKeepAliveEnabled: Bool {
         didSet { defaults.set(backgroundKeepAliveEnabled, forKey: Keys.backgroundKeepAliveEnabled) }
     }
 

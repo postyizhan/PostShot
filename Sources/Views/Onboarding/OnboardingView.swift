@@ -5,7 +5,7 @@ import SwiftUI
 struct OnboardingView: View {
     var onComplete: ((Int?) -> Void)? = nil
 
-    @EnvironmentObject private var settings: AppSettings
+    @Environment(AppSettings.self) private var settings
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {

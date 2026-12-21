@@ -75,13 +75,13 @@ struct PreviewIndexBox: Identifiable {
     var id: Int { index }
 }
 
-/// Consolidates iOS 16 `.onChange` observers for `StitchEditorView` so the main view stays concise.
+/// Consolidates `.onChange` observers for `StitchEditorView` so the main view stays concise.
 struct EditorObserverModifier: ViewModifier {
     let isEditMode: Bool
     let editTab: EditorPrimaryTab
     let cropTab: CropAdjustTab
     let activeMarkupTool: EditorTool?
-    @ObservedObject var model: StitchViewModel
+    var model: StitchViewModel
     let markup: EditorMarkupState
     let onEditModeChanged: (Bool) -> Void
     let onCropDirtyCheck: () -> Void

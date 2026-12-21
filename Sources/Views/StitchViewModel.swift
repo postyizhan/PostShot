@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import SwiftUI
+import Observation
 import PhotosUI
 import CoreGraphics
 
@@ -19,7 +20,8 @@ struct StitchResult: Identifiable {
 
 /// Owns selection, loading, auto-crop detection, backfill source, and stitching state.
 @MainActor
-final class StitchViewModel: ObservableObject {
+@Observable
+final class StitchViewModel {
     struct EditRestoreSnapshot {
         let images: [SelectedImage]; let result: StitchResult?; let cachedChain: StitchGraphResolver.ResolvedChain?
         let alignmentTopCrop: Float, alignmentBottomCrop: Float
@@ -27,27 +29,27 @@ final class StitchViewModel: ObservableObject {
         let headerMode: HeaderKeepMode, keepFooter: Bool; let stitchNotice: String?
     }
 
-    @Published var pickerItems: [PhotosPickerItem] = [] { didSet { loadPickedItems() } }
-    @Published var images: [SelectedImage] = [] {
+    var pickerItems: [PhotosPickerItem] = [] { didSet { loadPickedItems() } }
+    var images: [SelectedImage] = [] {
         didSet { stitchGeneration &+= 1; cachedChain = nil; failedSeam = nil }
     }
-    @Published var isStitching = false
-    @Published var progress: Double = 0
-    @Published var result: StitchResult?
+    var isStitching = false
+    var progress: Double = 0
+    var result: StitchResult?
 
     private(set) var alignmentTopCrop: Float = 0
     private(set) var alignmentBottomCrop: Float = 0
-    @Published var topCropFraction: Float = 0
-    @Published var bottomCropFraction: Float = 0
-    @Published var headerMode: HeaderKeepMode = .none
-    @Published var keepFooter: Bool = false
-    @Published var removeScrollIndicator: Bool = true
+    var topCropFraction: Float = 0
+    var bottomCropFraction: Float = 0
+    var headerMode: HeaderKeepMode = .none
+    var keepFooter: Bool = false
+    var removeScrollIndicator: Bool = true
 
-    @Published var isShowingError = false
-    @Published private(set) var errorMessage: String?
-    @Published private(set) var failedSeam: StitchSeam?
-    @Published private(set) var stitchNotice: String?
-    private(set) var cachedChain: StitchGraphResolver.ResolvedChain?
+    var isShowingError = false
+    private(set) var errorMessage: String?
+    private(set) var failedSeam: StitchSeam?
+    private(set) var stitchNotice: String?
+    @ObservationIgnored private(set) var cachedChain: StitchGraphResolver.ResolvedChain?
 
     var effectiveOutputTopCrop: Float {
         switch headerMode {
@@ -59,15 +61,15 @@ final class StitchViewModel: ObservableObject {
 
     var effectiveOutputBottomCrop: Float { keepFooter ? 0 : bottomCropFraction }
 
-    private let engine = StitchEngine()
-    private let autoSuggestCrop: Bool
-    private var lastSuggestedCrop: (top: Float, bottom: Float)?
-    private var isRecordingSource = false
-    private var recordingStore: CaptureFrameStore?
-    private var stitchGeneration = 0
-    private var isFullStitchInFlight = false
-    private var loadTask: Task<Void, Never>?
-    private var cropTask: Task<Void, Never>?
+    @ObservationIgnored private let engine = StitchEngine()
+    @ObservationIgnored private let autoSuggestCrop: Bool
+    @ObservationIgnored private var lastSuggestedCrop: (top: Float, bottom: Float)?
+    @ObservationIgnored private var isRecordingSource = false
+    @ObservationIgnored private var recordingStore: CaptureFrameStore?
+    @ObservationIgnored private var stitchGeneration = 0
+    @ObservationIgnored private var isFullStitchInFlight = false
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var cropTask: Task<Void, Never>?
 
     init(autoSuggestCrop: Bool = false) {
         self.autoSuggestCrop = autoSuggestCrop

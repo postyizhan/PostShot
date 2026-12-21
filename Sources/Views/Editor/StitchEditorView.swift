@@ -7,12 +7,12 @@ import UIKit
 struct StitchEditorView: View {
     enum EditorMode: Equatable { case preview, edit }
 
-    @ObservedObject var model: StitchViewModel
+    @Bindable var model: StitchViewModel
     var allowReselectPicker: Bool
     var onClose: (() -> Void)?
     var onExportSucceeded: (() -> Void)?
 
-    @EnvironmentObject var settings: AppSettings
+    @Environment(AppSettings.self) var settings
     @Environment(\.dismiss) private var dismiss
 
     @State var mode: EditorMode = .preview
@@ -45,7 +45,7 @@ struct StitchEditorView: View {
     @State var isCopyingImage = false
     @State var toastMessage: String?
     @State var toastIsError = false
-    @StateObject var redactController = EditorRedactController()
+    @State var redactController = EditorRedactController()
 
     init(
         model: StitchViewModel,
@@ -53,7 +53,7 @@ struct StitchEditorView: View {
         onClose: (() -> Void)? = nil,
         onExportSucceeded: (() -> Void)? = nil
     ) {
-        self.model = model
+        self._model = Bindable(wrappedValue: model)
         self.allowReselectPicker = allowReselectPicker
         self.onClose = onClose
         self.onExportSucceeded = onExportSucceeded
@@ -108,7 +108,7 @@ struct StitchEditorView: View {
     private var exportSheetContent: some View {
         if let r = model.result {
             ExportSheetView(image: r.image, sourceAssetIdentifiers: r.sourceAssetIdentifiers,
-                            markup: markup, onExportSucceeded: onExportSucceeded).environmentObject(settings)
+                            markup: markup, onExportSucceeded: onExportSucceeded).environment(settings)
         }
     }
 

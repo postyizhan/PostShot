@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import Foundation
+import Observation
 import UIKit
 
 enum CapturePhase: Equatable {
@@ -16,7 +17,8 @@ enum CapturePhase: Equatable {
 /// from the broadcast extension, gates pre-switch / countdown / foreground frames via
 /// `CaptureStartGate`, and streams accepted payloads directly into `CaptureFrameStore` on disk.
 @MainActor
-final class FrameBridgeServer: ObservableObject {
+@Observable
+final class FrameBridgeServer {
     struct CapturedPreview: Identifiable {
         let id = UUID()
         let poolIndex: Int
@@ -28,41 +30,41 @@ final class FrameBridgeServer: ObservableObject {
         static let extraDelaySeconds = "capture.extraDelaySeconds"
     }
 
-    let frameStore = CaptureFrameStore()
-    let gateBox: CaptureStartGateBox
-    var onBroadcastStarted: (() -> Void)?
-    var onBroadcastReady: (() -> Void)?
-    var onBroadcastFinished: (() -> Void)?
-    var onBroadcastActivityChanged: ((Bool) -> Void)?
+    @ObservationIgnored let frameStore = CaptureFrameStore()
+    @ObservationIgnored let gateBox: CaptureStartGateBox
+    @ObservationIgnored var onBroadcastStarted: (() -> Void)?
+    @ObservationIgnored var onBroadcastReady: (() -> Void)?
+    @ObservationIgnored var onBroadcastFinished: (() -> Void)?
+    @ObservationIgnored var onBroadcastActivityChanged: ((Bool) -> Void)?
 
-    @Published var waitForAppSwitch: Bool {
+    var waitForAppSwitch: Bool {
         didSet { persistAndSyncSettings() }
     }
-    @Published var extraDelaySeconds: Int {
+    var extraDelaySeconds: Int {
         didSet { persistAndSyncSettings() }
     }
 
-    @Published private(set) var status = "准备就绪"
-    @Published private(set) var capturePhase: CapturePhase = .ready
-    @Published private(set) var diagnosticStatus = "未启动"
-    @Published private(set) var previews: [CapturedPreview] = []
-    @Published private(set) var lastControl = "(无)"
-    @Published private(set) var isFinished = false
-    @Published private(set) var recordingSessionToken = 0
+    private(set) var status = "准备就绪"
+    private(set) var capturePhase: CapturePhase = .ready
+    private(set) var diagnosticStatus = "未启动"
+    private(set) var previews: [CapturedPreview] = []
+    private(set) var lastControl = "(无)"
+    private(set) var isFinished = false
+    private(set) var recordingSessionToken = 0
     /// Wall-clock time the current session first entered `.recording`, for the elapsed timer.
-    @Published private(set) var recordingStartedAt: Date?
+    private(set) var recordingStartedAt: Date?
 
     var frameCount: Int { previews.count }
     var isBroadcastActive: Bool { gateBox.isBroadcastActive }
 
-    private let userDefaults: UserDefaults
-    private let clock: @Sendable () -> TimeInterval
-    private let transport: FrameBridgeTransport
-    private var observers: [NSObjectProtocol] = []
-    private var readyTimerTask: Task<Void, Never>?
-    private var eventContinuation: AsyncStream<FrameBridgeTransport.Event>.Continuation?
-    private var eventConsumerTask: Task<Void, Never>?
-    private var activeSessionID: UInt64 = 0
+    @ObservationIgnored private let userDefaults: UserDefaults
+    @ObservationIgnored private let clock: @Sendable () -> TimeInterval
+    @ObservationIgnored private let transport: FrameBridgeTransport
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private var readyTimerTask: Task<Void, Never>?
+    @ObservationIgnored private var eventContinuation: AsyncStream<FrameBridgeTransport.Event>.Continuation?
+    @ObservationIgnored private var eventConsumerTask: Task<Void, Never>?
+    @ObservationIgnored private var activeSessionID: UInt64 = 0
 
     init(
         defaults: UserDefaults = .standard,

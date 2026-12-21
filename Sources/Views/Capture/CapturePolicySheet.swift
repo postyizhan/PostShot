@@ -32,7 +32,7 @@ struct CapturePolicyChip: View {
 
 /// Lightweight sheet for the recording start trigger and countdown delay.
 struct CapturePolicySheet: View {
-    @ObservedObject var server: FrameBridgeServer
+    @Bindable var server: FrameBridgeServer
     @Environment(\.dismiss) private var dismiss
 
     static let delayOptions = [0, 1, 2, 3, 5]

@@ -6,9 +6,9 @@ import SwiftUI
 
 @main
 struct PostShotApp: App {
-    @StateObject private var bridgeServer = FrameBridgeServer()
-    @StateObject private var keepAlive    = AudioKeepAlive()
-    @StateObject private var settings     = AppSettings()
+    @State private var bridgeServer = FrameBridgeServer()
+    @State private var keepAlive    = AudioKeepAlive()
+    @State private var settings     = AppSettings()
     @State private var selectedTab = 0
     @State private var showOnboarding = false
 
@@ -23,9 +23,9 @@ struct PostShotApp: App {
                     .tag(1)
             }
             .tint(DesignTokens.ink)
-            .environmentObject(settings)
-            .environmentObject(bridgeServer)
-            .environmentObject(keepAlive)
+            .environment(settings)
+            .environment(bridgeServer)
+            .environment(keepAlive)
             .onAppear(perform: appDidAppear)
             .onChange(of: settings.backgroundKeepAliveEnabled) { enabled in
                 keepAlive.setAlwaysOn(enabled)
@@ -36,7 +36,7 @@ struct PostShotApp: App {
                         selectedTab = preferredTab
                     }
                 }
-                .environmentObject(settings)
+                .environment(settings)
             }
         }
     }

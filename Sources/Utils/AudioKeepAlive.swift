@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import AVFoundation
 import Foundation
+import Observation
 import UIKit
 
 /// Pure, deterministic policy controlling whether background silent audio keep-alive should run.
@@ -41,7 +42,7 @@ struct KeepAlivePolicy: Equatable, Sendable {
 /// Keeps the host app alive in the background by playing continuous silent audio according to
 /// `KeepAlivePolicy`, recovers automatically from audio interruptions / route changes, and plays a
 /// subtle two-note readiness cue when ReplayKit's start gate opens.
-final class AudioKeepAlive: ObservableObject, @unchecked Sendable {
+@Observable final class AudioKeepAlive: @unchecked Sendable {
     enum Status: Equatable, Sendable {
         case stopped
         case running
@@ -58,21 +59,21 @@ final class AudioKeepAlive: ObservableObject, @unchecked Sendable {
         }
     }
 
-    @Published private(set) var status: Status = .stopped
+    private(set) var status: Status = .stopped
 
-    private let audioQueue = DispatchQueue(
+    @ObservationIgnored private let audioQueue = DispatchQueue(
         label: "com.postshot.audio-keep-alive",
         qos: .userInitiated
     )
-    private let engine = AVAudioEngine()
-    private let player = AVAudioPlayerNode()
-    private var silentBuffer: AVAudioPCMBuffer?
-    private var cueBuffer: AVAudioPCMBuffer?
-    private var isRunning = false
-    private var policy = KeepAlivePolicy()
-    private var armTimeoutWorkItem: DispatchWorkItem?
-    private var configChangeWorkItem: DispatchWorkItem?
-    private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private let engine = AVAudioEngine()
+    @ObservationIgnored private let player = AVAudioPlayerNode()
+    @ObservationIgnored private var silentBuffer: AVAudioPCMBuffer?
+    @ObservationIgnored private var cueBuffer: AVAudioPCMBuffer?
+    @ObservationIgnored private var isRunning = false
+    @ObservationIgnored private var policy = KeepAlivePolicy()
+    @ObservationIgnored private var armTimeoutWorkItem: DispatchWorkItem?
+    @ObservationIgnored private var configChangeWorkItem: DispatchWorkItem?
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
     init() {
         registerObservers()
