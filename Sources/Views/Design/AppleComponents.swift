@@ -92,7 +92,7 @@ struct GlassCircleButton: View {
 
 // MARK: - iOS 26 Liquid Glass Primitives
 
-/// Applies native Liquid Glass on iOS 26+ with an ultra-thin frosted material fallback on iOS 16–25.
+/// Applies native Liquid Glass on iOS 26+ with an ultra-thin frosted material fallback on iOS 18–25.
 struct LiquidGlassModifier<S: Shape>: ViewModifier {
     let shape: S
     var interactive: Bool = false
@@ -269,7 +269,7 @@ struct AppleToastBanner: View {
     }
 }
 
-/// iOS 16-compatible empty state block matching Apple's centered editorial hierarchy.
+/// Empty state block matching Apple's centered editorial hierarchy.
 struct AppleEmptyStateView: View {
     let systemImage: String
     let title: String

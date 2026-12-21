@@ -2,7 +2,7 @@
 import SwiftUI
 import UIKit
 
-/// iOS 16+ proportional rounded rectangle matching `MarkupExportRenderer` corner scaling.
+/// Proportional rounded rectangle matching `MarkupExportRenderer` corner scaling.
 struct ScaledCanvasRoundedRect: InsettableShape {
     var baseCornerRadius: CGFloat
     var topCorners: Bool = true

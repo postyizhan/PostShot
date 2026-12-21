@@ -4,7 +4,7 @@ import Network
 import UIKit
 
 /// Serial-queue-isolated socket listener and per-connection decoder state so `NWConnection`
-/// never crosses `@MainActor` boundaries on iOS 16.
+/// never crosses `@MainActor` boundaries.
 final class FrameBridgeTransport: @unchecked Sendable {
     enum Event: Sendable {
         case state(String)

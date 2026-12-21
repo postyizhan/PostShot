@@ -3,7 +3,7 @@ name: PostShot
 options:
   bundleIdPrefix: com.postshot
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "18.0"
   createIntermediateGroups: true
 
 attributes:

@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 
 /// Shared Apple-aligned monochrome visual constants for PostShot.
-/// Keeps iOS 16+ compatibility without requiring asset catalog colors.
+/// Defined directly with semantic UIKit colors without requiring asset catalog colors.
 enum DesignTokens {
     /// Adaptive primary monochrome ink (black in Light, white in Dark).
     static let ink = Color(UIColor.label)

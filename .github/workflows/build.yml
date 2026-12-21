@@ -3,9 +3,9 @@ name: Build Unsigned IPA
 # 构建未签名 .ipa 并作为 artifact 上传。
 # CI 绝不接触任何苹果证书 / 私钥 / 描述文件 —— 签名交给设备端的 SideStore。
 #
-# 关于版本:部署目标是 iOS 16(见 project.yml,App 能跑的最低系统,保持低 = 最大兼容)。
+# 关于版本:部署目标是 iOS 18(见 project.yml,App 能跑的最低系统,保持低 = 最大兼容)。
 # 构建工具链则用当前最新:macos-26 runner + 默认 Xcode(26.x)+ iOS 26 SDK。
-# 用新 SDK 构建低部署目标的 App 是标准做法,产物在 iOS 16 到最新系统上都能装。
+# 用新 SDK 构建低部署目标的 App 是标准做法,产物在 iOS 18 到最新系统上都能装。
 
 on:
   push:
