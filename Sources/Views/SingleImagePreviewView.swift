@@ -41,7 +41,7 @@ struct SingleImagePreviewView: View {
             topGlassBar
         }
         .preferredColorScheme(.dark)
-        .onChange(of: images.count) { count in
+        .onChange(of: images.count) { _, count in
             if count == 0 {
                 dismiss()
             } else if currentIndex >= count {

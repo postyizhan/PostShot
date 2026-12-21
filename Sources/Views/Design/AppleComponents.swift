@@ -251,7 +251,7 @@ struct AppleGhostButtonStyle: ButtonStyle {
     }
 }
 
-// MARK: - Toasts & Empty States
+// MARK: - Toasts
 
 /// Floating frosted capsule toast for transient confirmation or status feedback.
 struct AppleToastBanner: View {
@@ -261,38 +261,14 @@ struct AppleToastBanner: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: systemImage).font(.subheadline.weight(.semibold)).foregroundStyle(tint)
+            Image(systemName: systemImage)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(tint)
+                .symbolEffect(.bounce, value: message)
             Text(message).font(.subheadline.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
         .liquidGlass(in: Capsule())
-    }
-}
-
-/// Empty state block matching Apple's centered editorial hierarchy.
-struct AppleEmptyStateView: View {
-    let systemImage: String
-    let title: String
-    let subtitle: String
-    var tint: Color = .primary
-
-    var body: some View {
-        VStack(spacing: 14) {
-            Image(systemName: systemImage)
-                .font(.system(size: 32, weight: .medium))
-                .foregroundStyle(tint)
-                .frame(width: 68, height: 68)
-                .background(tint.opacity(0.07), in: Circle())
-                .accessibilityHidden(true)
-
-            VStack(spacing: 6) {
-                Text(title).font(.title3.weight(.semibold)).foregroundStyle(.primary).multilineTextAlignment(.center)
-                Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .frame(maxWidth: 320)
-        .padding(.horizontal, 24).padding(.vertical, 32)
     }
 }
 

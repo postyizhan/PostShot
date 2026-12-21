@@ -13,6 +13,7 @@ struct SourceFramesSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var draggingItemID: UUID?
+    @State private var scrolledID: UUID?
 
     private let cardWidth: CGFloat = 96
     private let cardHeight: CGFloat = 152
@@ -21,10 +22,10 @@ struct SourceFramesSheet: View {
         NavigationStack {
             Group {
                 if model.images.isEmpty && !allowReselectPicker {
-                    AppleEmptyStateView(
+                    ContentUnavailableView(
+                        "暂无截图素材",
                         systemImage: "photo.stack",
-                        title: "暂无截图素材",
-                        subtitle: "返回上一步重新选择或录制截图。"
+                        description: Text("返回上一步重新选择或录制截图。")
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -60,21 +61,21 @@ struct SourceFramesSheet: View {
     }
 
     private var framesCarousel: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 14) {
-                    ForEach(Array(model.images.enumerated()), id: \.element.id) { index, item in
-                        frameColumn(item: item, index: index).id(item.id)
-                    }
-                    if allowReselectPicker { reselectPickerCard }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 14) {
+                ForEach(Array(model.images.enumerated()), id: \.element.id) { index, item in
+                    frameColumn(item: item, index: index).id(item.id)
                 }
-                .padding(20)
+                if allowReselectPicker { reselectPickerCard }
             }
-            .onChange(of: selectedIndex) { newIndex in
-                guard model.images.indices.contains(newIndex) else { return }
-                withAnimation(AppleMotion.gentle) {
-                    proxy.scrollTo(model.images[newIndex].id, anchor: .center)
-                }
+            .scrollTargetLayout()
+            .padding(20)
+        }
+        .scrollPosition(id: $scrolledID, anchor: .center)
+        .onChange(of: selectedIndex) { _, newIndex in
+            guard model.images.indices.contains(newIndex) else { return }
+            withAnimation(AppleMotion.gentle) {
+                scrolledID = model.images[newIndex].id
             }
         }
     }

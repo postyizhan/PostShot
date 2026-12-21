@@ -51,8 +51,8 @@ struct CaptureShutterButton: View {
         .appleAnimation(AppleMotion.smooth, value: style)
         .appleAnimation(AppleMotion.snappy, value: isPressed)
         .onAppear(perform: updateBreathing)
-        .onChange(of: breathing) { _ in updateBreathing() }
-        .onChange(of: reduceMotion) { _ in updateBreathing() }
+        .onChange(of: breathing) { updateBreathing() }
+        .onChange(of: reduceMotion) { updateBreathing() }
     }
 
     private var breathingHalo: some View {

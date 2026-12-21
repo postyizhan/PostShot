@@ -15,11 +15,14 @@ struct ContentView: View {
     @State private var showAutoEditor = false
     @State private var showSettings = false
     @State private var showClearConfirm = false
+    @State private var zoomedSessionID: String?
     @State private var photoStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+    @Namespace private var zoomNamespace
 
     @Environment(AppSettings.self) private var settings
     @Environment(FrameBridgeServer.self) private var bridgeServer
     @Environment(AudioKeepAlive.self) private var keepAlive
+    @Environment(AppRouteCoordinator.self) private var routeCoordinator
     @Environment(\.scenePhase) private var scenePhase
 
     private let gridColumns = [
@@ -36,28 +39,7 @@ struct ContentView: View {
             mainScrollView
                 .background(Color(.systemGroupedBackground).ignoresSafeArea())
                 .navigationTitle("拼图")
-                .toolbar {
-                    ToolbarItemGroup(placement: .navigationBarTrailing) {
-                        PhotosPicker(
-                            selection: $model.pickerItems,
-                            maxSelectionCount: 20,
-                            matching: .images,
-                            photoLibrary: .shared()
-                        ) {
-                            Image(systemName: "plus")
-                                .foregroundStyle(.primary)
-                        }
-                        .disabled(model.isStitching)
-                        .opacity(model.isStitching ? 0.45 : 1)
-                        .accessibilityLabel("从相册选图")
-
-                        Button { showSettings = true } label: {
-                            Image(systemName: "gearshape")
-                                .foregroundStyle(.primary)
-                        }
-                        .accessibilityLabel("设置")
-                    }
-                }
+                .toolbar { homeToolbar }
                 .navigationDestination(isPresented: $showManualEditor) {
                     StitchEditorView(model: model, allowReselectPicker: true, onClose: {
                         showManualEditor = false
@@ -66,14 +48,9 @@ struct ContentView: View {
                 }
                 .navigationDestination(isPresented: $showAutoEditor) { autoEditorDestination }
                 .sheet(isPresented: $showSettings) {
-                    SettingsView()
-                        .environment(settings)
-                        .environment(bridgeServer)
-                        .environment(keepAlive)
+                    SettingsView().environment(settings).environment(bridgeServer).environment(keepAlive)
                 }
-                .overlay {
-                    if autoModel.isPreparingSession { preparingOverlay }
-                }
+                .overlay { if autoModel.isPreparingSession { preparingOverlay } }
                 .alert("加载失败", isPresented: $model.isShowingError, presenting: model.errorMessage) { _ in
                     Button("好", role: .cancel) {}
                 } message: { Text($0) }
@@ -81,15 +58,39 @@ struct ContentView: View {
         .alert("无法准备截图", isPresented: $autoModel.isShowingError, presenting: autoModel.errorMessage) { _ in
             Button("好", role: .cancel) {}
         } message: { Text($0) }
-        .onChange(of: model.images) { newImages in
-            if !newImages.isEmpty && !showManualEditor { showManualEditor = true }
+        .onChange(of: model.images) { _, imgs in if !imgs.isEmpty && !showManualEditor { showManualEditor = true } }
+        .onChange(of: showAutoEditor) { _, shown in if !shown { preparedAutoModel = nil } }
+        .task {
+            refreshPhotoStatusAndDiscoverIfAuthorized()
+            if routeCoordinator.consumeIfMatching(.autoStitchLatest) { await handleAutoStitchShortcut() }
         }
-        .onChange(of: showAutoEditor) { if !$0 { preparedAutoModel = nil } }
-        .task { refreshPhotoStatusAndDiscoverIfAuthorized() }
-        .onChange(of: settings.hasCompletedOnboarding) { completed in
-            if completed { refreshPhotoStatusAndDiscoverIfAuthorized() }
+        .onChange(of: routeCoordinator.pendingRoute) { _, _ in
+            if routeCoordinator.consumeIfMatching(.autoStitchLatest) { Task { await handleAutoStitchShortcut() } }
         }
-        .onChange(of: scenePhase) { handleScenePhase($0) }
+        .onChange(of: settings.hasCompletedOnboarding) { _, done in if done { refreshPhotoStatusAndDiscoverIfAuthorized() } }
+        .onChange(of: scenePhase) { _, newPhase in handleScenePhase(newPhase) }
+    }
+
+    @ToolbarContentBuilder
+    private var homeToolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .navigationBarTrailing) {
+            PhotosPicker(
+                selection: $model.pickerItems,
+                maxSelectionCount: 20,
+                matching: .images,
+                photoLibrary: .shared()
+            ) {
+                Image(systemName: "plus").foregroundStyle(.primary)
+            }
+            .disabled(model.isStitching)
+            .opacity(model.isStitching ? 0.45 : 1)
+            .accessibilityLabel("从相册选图")
+
+            Button { showSettings = true } label: {
+                Image(systemName: "gearshape").foregroundStyle(.primary)
+            }
+            .accessibilityLabel("设置")
+        }
     }
 
     // MARK: - Main Content
@@ -111,10 +112,16 @@ struct ContentView: View {
     @ViewBuilder
     private var autoEditorDestination: some View {
         if let prepared = preparedAutoModel {
-            StitchEditorView(model: prepared, allowReselectPicker: false, onClose: {
+            let editor = StitchEditorView(model: prepared, allowReselectPicker: false, onClose: {
                 showAutoEditor = false
             })
             .environment(settings)
+
+            if let sourceID = zoomedSessionID {
+                editor.navigationTransition(.zoom(sourceID: sourceID, in: zoomNamespace))
+            } else {
+                editor
+            }
         }
     }
 
@@ -253,26 +260,23 @@ struct ContentView: View {
     }
 
     private var emptyStateView: some View {
-        VStack(spacing: 12) {
-            AppleEmptyStateView(
-                systemImage: "rectangle.stack",
-                title: "暂无连续截屏",
-                subtitle: "连续截取同一页面 2 张以上会自动汇总在此，也可直接从相册选图。"
-            )
+        ContentUnavailableView {
+            Label("暂无连续截屏", systemImage: "rectangle.stack")
+        } description: {
+            Text("连续截取同一页面 2 张以上会自动汇总在此，也可直接从相册选图。")
+        } actions: {
             albumPickerButton(title: "从相册选图", isPrimary: true)
                 .frame(maxWidth: 240)
         }
-        .frame(maxWidth: .infinity)
         .padding(.top, 44)
     }
 
     private var needPhotoAccessStateView: some View {
-        VStack(spacing: 14) {
-            AppleEmptyStateView(
-                systemImage: "photo.on.rectangle.angled",
-                title: "授权相册自动发现截图",
-                subtitle: "允许读取照片后会自动聚合连续截屏；暂不授权也可直接从相册选图。"
-            )
+        ContentUnavailableView {
+            Label("授权相册自动发现截图", systemImage: "photo.on.rectangle.angled")
+        } description: {
+            Text("允许读取照片后会自动聚合连续截屏；暂不授权也可直接从相册选图。")
+        } actions: {
             VStack(spacing: 8) {
                 if photoStatus == .notDetermined {
                     Button("允许访问相册") { requestPhotosFromHome() }
@@ -282,12 +286,11 @@ struct ContentView: View {
             }
             .frame(maxWidth: 280)
         }
-        .frame(maxWidth: .infinity)
         .padding(.top, 32)
     }
 
     private func groupedGallery(_ sessions: [ScreenshotGrouping.ScreenshotSession]) -> some View {
-        let sections = groupedSections(from: sessions)
+        let sections = SessionDaySection.grouped(from: sessions)
         return LazyVStack(alignment: .leading, spacing: 22) {
             ForEach(sections) { section in
                 sectionBlock(section)
@@ -314,11 +317,13 @@ struct ContentView: View {
         SessionGridCard(session: session) {
             Task {
                 if let prepared = await autoModel.makeStitchModel(for: session) {
+                    zoomedSessionID = session.id
                     preparedAutoModel = prepared
                     showAutoEditor = true
                 }
             }
         }
+        .matchedTransitionSource(id: session.id, in: zoomNamespace)
         .disabled(autoModel.isPreparingSession)
     }
 
@@ -358,34 +363,20 @@ struct ContentView: View {
         }
     }
 
-    private func groupedSections(
-        from sessions: [ScreenshotGrouping.ScreenshotSession]
-    ) -> [SessionDaySection] {
-        let calendar = Calendar.current
-        var today: [ScreenshotGrouping.ScreenshotSession] = []
-        var yesterday: [ScreenshotGrouping.ScreenshotSession] = []
-        var earlier: [ScreenshotGrouping.ScreenshotSession] = []
-
-        for session in sessions {
-            if calendar.isDateInToday(session.startDate) {
-                today.append(session)
-            } else if calendar.isDateInYesterday(session.startDate) {
-                yesterday.append(session)
-            } else {
-                earlier.append(session)
-            }
+    private func handleAutoStitchShortcut() async {
+        let latest = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        photoStatus = latest
+        if latest == .notDetermined {
+            requestPhotosFromHome()
+            return
         }
-
-        return [
-            SessionDaySection(id: "today", title: "今天", sessions: today),
-            SessionDaySection(id: "yesterday", title: "昨天", sessions: yesterday),
-            SessionDaySection(id: "earlier", title: "更早", sessions: earlier),
-        ].filter { !$0.sessions.isEmpty }
+        guard latest == .authorized || latest == .limited else { return }
+        await autoModel.discover()
+        guard case .loaded(let sessions) = autoModel.state,
+              let latestSession = sessions.first,
+              let prepared = await autoModel.makeStitchModel(for: latestSession) else { return }
+        zoomedSessionID = nil
+        preparedAutoModel = prepared
+        showAutoEditor = true
     }
-}
-
-private struct SessionDaySection: Identifiable {
-    let id: String
-    let title: String
-    let sessions: [ScreenshotGrouping.ScreenshotSession]
 }

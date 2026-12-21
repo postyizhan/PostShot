@@ -92,24 +92,38 @@ struct EditorObserverModifier: ViewModifier {
     let onAutoRedactContextChanged: () -> Void
 
     func body(content: Content) -> some View {
+        let withSession = applySessionObservers(content)
+        let withMarkup = applyMarkupObservers(withSession)
+        return applyModelUndoObservers(withMarkup)
+    }
+
+    private func applySessionObservers<V: View>(_ content: V) -> some View {
         content
-            .onChange(of: isEditMode) { onEditModeChanged($0); onAutoRedactContextChanged() }
-            .onChange(of: editTab) { if $0 != .crop { onCropDirtyCheck() }; onAutoRedactContextChanged() }
-            .onChange(of: cropTab) { if $0 == .segments { onCropDirtyCheck() } }
-            .onChange(of: activeMarkupTool) { _ in onAutoRedactContextChanged() }
-            .onChange(of: markup.redactMode) { _ in onAutoRedactContextChanged() }
-            .onChange(of: model.result?.id) { onResultChanged($0) }
-            .onChange(of: model.images.map(\.id)) { _ in onImagesChanged() }
-            .onChange(of: model.isStitching) { onStitchingFinished($0) }
-            .onChange(of: markup.strokes) { _ in onRecordUndo() }
-            .onChange(of: markup.stickers) { _ in onRecordUndo() }
-            .onChange(of: markup.autoRedactRegions) { _ in onRecordUndo() }
-            .onChange(of: markup.autoRedactStyle) { _ in onRecordUndo() }
-            .onChange(of: markup.beautifyCornerRadius) { _ in onRecordUndo() }
-            .onChange(of: markup.beautifyShadow) { _ in onRecordUndo() }
-            .onChange(of: markup.beautifyFrame) { _ in onRecordUndo() }
-            .onChange(of: markup.beautifyBackground) { _ in onRecordUndo() }
-            .onChange(of: model.headerMode) { _ in onRecordUndo() }
-            .onChange(of: model.keepFooter) { _ in onRecordUndo() }
+            .onChange(of: isEditMode) { _, value in onEditModeChanged(value); onAutoRedactContextChanged() }
+            .onChange(of: editTab) { _, value in if value != .crop { onCropDirtyCheck() }; onAutoRedactContextChanged() }
+            .onChange(of: cropTab) { _, value in if value == .segments { onCropDirtyCheck() } }
+            .onChange(of: activeMarkupTool) { onAutoRedactContextChanged() }
+            .onChange(of: markup.redactMode) { onAutoRedactContextChanged() }
+            .onChange(of: model.result?.id) { _, value in onResultChanged(value) }
+            .onChange(of: model.images.map(\.id)) { onImagesChanged() }
+            .onChange(of: model.isStitching) { _, value in onStitchingFinished(value) }
+    }
+
+    private func applyMarkupObservers<V: View>(_ content: V) -> some View {
+        content
+            .onChange(of: markup.strokes) { onRecordUndo() }
+            .onChange(of: markup.stickers) { onRecordUndo() }
+            .onChange(of: markup.autoRedactRegions) { onRecordUndo() }
+            .onChange(of: markup.autoRedactStyle) { onRecordUndo() }
+            .onChange(of: markup.beautifyCornerRadius) { onRecordUndo() }
+            .onChange(of: markup.beautifyShadow) { onRecordUndo() }
+            .onChange(of: markup.beautifyFrame) { onRecordUndo() }
+            .onChange(of: markup.beautifyBackground) { onRecordUndo() }
+    }
+
+    private func applyModelUndoObservers<V: View>(_ content: V) -> some View {
+        content
+            .onChange(of: model.headerMode) { onRecordUndo() }
+            .onChange(of: model.keepFooter) { onRecordUndo() }
     }
 }

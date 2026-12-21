@@ -30,8 +30,8 @@ struct SegmentInspectCanvasView: View {
                 .padding(.bottom, 116)
                 .appleAnimation(AppleMotion.snappy, value: selectedSpanID)
         }
-        .onChange(of: model.result?.id) { _ in selectedSpanID = nil }
-        .onChange(of: replacePickerItem) { item in
+        .onChange(of: model.result?.id) { selectedSpanID = nil }
+        .onChange(of: replacePickerItem) { _, item in
             guard let item, let srcIdx = selectedSpan?.sourceIndex else {
                 replacePickerItem = nil
                 return
@@ -71,10 +71,10 @@ struct SegmentInspectCanvasView: View {
             SeamFailureRecoveryView(seam: seam, model: model, onOpenFrames: onOpenFrames)
                 .padding(.horizontal, 16)
         } else {
-            AppleEmptyStateView(
+            ContentUnavailableView(
+                "暂无可查看的分段",
                 systemImage: "square.stack",
-                title: "暂无可查看的分段",
-                subtitle: "完成拼接后可在此轻点长图分段进行预览、替换或删除。"
+                description: Text("完成拼接后可在此轻点长图分段进行预览、替换或删除。")
             )
         }
     }

@@ -19,6 +19,7 @@ struct CaptureView: View {
     @State private var showDiscardConfirm = false
     @State private var previewItem: CapturePreviewItem?
     @State private var lastAutoOpenedToken = 0
+    @Namespace private var captureZoomNamespace
 
     private var extensionBundleID: String {
         "\(Bundle.main.bundleIdentifier ?? "com.postshot.app").broadcast"
@@ -50,9 +51,14 @@ struct CaptureView: View {
                 }
                 .sheet(isPresented: $showPolicySheet) { CapturePolicySheet(server: server) }
                 .sheet(item: $previewItem) { item in
-                    CaptureFramePreviewSheet(
+                    let sheet = CaptureFramePreviewSheet(
                         initialIndex: item.index, previews: server.previews, frameStore: server.frameStore
                     )
+                    if let previewID = server.previews.indices.contains(item.index) ? server.previews[item.index].id : nil {
+                        sheet.navigationTransition(.zoom(sourceID: previewID, in: captureZoomNamespace))
+                    } else {
+                        sheet
+                    }
                 }
                 .confirmationDialog("丢弃这次录制？", isPresented: $showDiscardConfirm, titleVisibility: .visible) {
                     Button("丢弃 \(server.frameCount) 帧", role: .destructive, action: discardRecording)
@@ -64,11 +70,20 @@ struct CaptureView: View {
                     Text(loader.errorMessage ?? "")
                 }
         }
-        .onChange(of: server.recordingSessionToken) { _ in maybeAutoOpenEditor() }
-        .onChange(of: scenePhase) { _ in maybeAutoOpenEditor() }
-        .onChange(of: state.isBroadcastActive) { active in if active { loader.discard() } }
-        .onChange(of: showEditor) { open in
+        .onChange(of: server.recordingSessionToken) { maybeAutoOpenEditor() }
+        .onChange(of: scenePhase) { maybeAutoOpenEditor() }
+        .onChange(of: state.isBroadcastActive) { _, active in if active { loader.discard() } }
+        .onChange(of: showEditor) { _, open in
             if !open, server.frameCount == 0 { loader.discard() }
+        }
+        .sensoryFeedback(trigger: server.capturePhase) { _, newPhase in
+            guard settings.hapticsEnabled else { return nil }
+            switch newPhase {
+            case .recording: return .impact(weight: .medium)
+            case .finished: return .success
+            case .error: return .error
+            default: return nil
+            }
         }
         .onAppear(perform: maybeAutoOpenEditor)
     }
@@ -153,10 +168,12 @@ struct CaptureView: View {
             if server.capturePhase == .finished, !loader.isProcessing {
                 CaptureLastRecordingCard(
                     previews: server.previews,
+                    zoomNamespace: captureZoomNamespace,
                     onPreview: { previewItem = CapturePreviewItem(index: $0) },
                     onContinue: openEditor,
                     onDiscard: requestDiscard
                 )
+                .matchedTransitionSource(id: "last-recording", in: captureZoomNamespace)
             } else {
                 if current.isBroadcastActive, server.frameCount > 0 { liveStrip }
                 CaptureStepGuide(statuses: current.steps)
@@ -170,7 +187,12 @@ struct CaptureView: View {
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
-            CaptureFrameStrip(previews: server.previews, thumbHeight: 96, liveWindow: 12) {
+            CaptureFrameStrip(
+                previews: server.previews,
+                thumbHeight: 96,
+                liveWindow: 12,
+                zoomNamespace: captureZoomNamespace
+            ) {
                 previewItem = CapturePreviewItem(index: $0)
             }
         }
@@ -180,10 +202,15 @@ struct CaptureView: View {
     private func errorBanner(message: String) -> some View {
         let canContinue = server.frameCount >= CaptureStudioState.minimumStitchFrames
         return VStack(alignment: .leading, spacing: 12) {
-            Label(message, systemImage: "exclamationmark.triangle.fill")
-                .font(.subheadline)
-                .foregroundStyle(.primary)
-                .symbolRenderingMode(.multicolor)
+            Label {
+                Text(message)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .symbolEffect(.bounce, value: message)
+            }
+            .font(.subheadline)
+            .foregroundStyle(.primary)
+            .symbolRenderingMode(.multicolor)
             if canContinue {
                 Button("仍继续编辑（\(server.frameCount) 帧）") { openEditor() }
                     .buttonStyle(ApplePrimaryButtonStyle())
@@ -217,6 +244,7 @@ struct CaptureView: View {
                 onExportSucceeded: { server.reset() }
             )
             .environment(settings)
+            .navigationTransition(.zoom(sourceID: "last-recording", in: captureZoomNamespace))
         }
     }
 

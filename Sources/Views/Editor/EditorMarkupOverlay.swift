@@ -53,7 +53,7 @@ struct EditorMarkupOverlay: View {
                 }
             }
             .coordinateSpace(name: "EditorMarkupOverlaySpace")
-            .onChange(of: cancelToken) { _ in activeStroke = nil }
+            .onChange(of: cancelToken) { activeStroke = nil }
         }
     }
 

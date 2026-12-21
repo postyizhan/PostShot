@@ -9,6 +9,7 @@ struct PostShotApp: App {
     @State private var bridgeServer = FrameBridgeServer()
     @State private var keepAlive    = AudioKeepAlive()
     @State private var settings     = AppSettings()
+    @State private var routeCoordinator = AppRouteCoordinator.shared
     @State private var selectedTab = 0
     @State private var showOnboarding = false
 
@@ -26,9 +27,13 @@ struct PostShotApp: App {
             .environment(settings)
             .environment(bridgeServer)
             .environment(keepAlive)
+            .environment(routeCoordinator)
             .onAppear(perform: appDidAppear)
-            .onChange(of: settings.backgroundKeepAliveEnabled) { enabled in
+            .onChange(of: settings.backgroundKeepAliveEnabled) { _, enabled in
                 keepAlive.setAlwaysOn(enabled)
+            }
+            .onChange(of: routeCoordinator.pendingRoute) { _, route in
+                handlePendingRoute(route)
             }
             .fullScreenCover(isPresented: $showOnboarding) {
                 OnboardingView { preferredTab in
@@ -60,6 +65,20 @@ struct PostShotApp: App {
 
         if !settings.hasCompletedOnboarding {
             showOnboarding = true
+        }
+        handlePendingRoute(routeCoordinator.pendingRoute)
+    }
+
+    private func handlePendingRoute(_ route: AppShortcutRoute?) {
+        guard let route else { return }
+        switch route {
+        case .openCaptureStudio:
+            showOnboarding = false
+            selectedTab = 1
+            _ = routeCoordinator.consume()
+        case .autoStitchLatest:
+            showOnboarding = false
+            selectedTab = 0
         }
     }
 }

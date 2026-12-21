@@ -132,7 +132,7 @@ struct VisualCropCanvasView: View {
     }
 
     private var emptyState: some View {
-        AppleEmptyStateView(systemImage: "photo.stack", title: "等待添加截图", subtitle: "添加截图后即可调整顶部与底部裁切区域。")
+        ContentUnavailableView("等待添加截图", systemImage: "photo.stack", description: Text("添加截图后即可调整顶部与底部裁切区域。"))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 

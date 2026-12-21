@@ -95,9 +95,9 @@ struct ExportSheetView: View {
         }
         .onAppear { loadInitialSettings(); if !MarkupExportRenderer.needsRendering(for: markup) { scheduleSizeEstimate() } }
         .onDisappear { estimateTask?.cancel(); renderTask?.cancel(); cleanupShareFile() }
-        .onChange(of: draft.format) { _ in isSaved = false; scheduleSizeEstimate() }
-        .onChange(of: draft.quality) { _ in isSaved = false; scheduleSizeEstimate() }
-        .onChange(of: draft.albumName) { _ in isSaved = false }
+        .onChange(of: draft.format) { isSaved = false; scheduleSizeEstimate() }
+        .onChange(of: draft.quality) { isSaved = false; scheduleSizeEstimate() }
+        .onChange(of: draft.albumName) { isSaved = false }
         .task { await prepareExportPreview() }
         .presentationDetents([.fraction(0.64), .large]).presentationDragIndicator(.visible)
     }

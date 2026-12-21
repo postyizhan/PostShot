@@ -57,6 +57,7 @@ struct CaptureStepGuide: View {
             Image(systemName: "checkmark")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(DesignTokens.onInk)
+                .symbolEffect(.bounce, value: status)
                 .frame(width: size, height: size)
                 .background(DesignTokens.ink, in: Circle())
         case .active:
@@ -69,6 +70,7 @@ struct CaptureStepGuide: View {
             Image(systemName: "pause.fill")
                 .font(.caption2.weight(.bold))
                 .foregroundStyle(.white)
+                .symbolEffect(.pulse, isActive: status == .attention)
                 .frame(width: size, height: size)
                 .background(Color.orange, in: Circle())
         case .pending:

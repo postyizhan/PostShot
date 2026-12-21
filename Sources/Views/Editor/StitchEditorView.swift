@@ -102,6 +102,8 @@ struct StitchEditorView: View {
                 Button("放弃修改", role: .destructive) { exitEditMode(applyChanges: false) }
                 Button("继续编辑", role: .cancel) {}
             }
+            .sensoryFeedback(.selection, trigger: mode) { _, _ in settings.hapticsEnabled }
+            .sensoryFeedback(.selection, trigger: editTab) { _, _ in settings.hapticsEnabled }
     }
 
     @ViewBuilder
@@ -174,7 +176,7 @@ struct StitchEditorView: View {
             } else if let displayResultImage {
                 resultPreviewStage(image: displayResultImage)
             } else {
-                AppleEmptyStateView(systemImage: "photo.on.rectangle.angled", title: "需要至少 2 张截图", subtitle: "返回重新选择至少 2 张截图即可自动拼接。")
+                ContentUnavailableView("需要至少 2 张截图", systemImage: "photo.on.rectangle.angled", description: Text("返回重新选择至少 2 张截图即可自动拼接。"))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

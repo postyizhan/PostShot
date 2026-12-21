@@ -103,3 +103,35 @@ final class AutoStitchViewModel {
         isShowingError = true
     }
 }
+
+/// Day bucket used to group auto-discovered screenshot sessions on the home gallery.
+struct SessionDaySection: Identifiable {
+    let id: String
+    let title: String
+    let sessions: [ScreenshotGrouping.ScreenshotSession]
+
+    static func grouped(
+        from sessions: [ScreenshotGrouping.ScreenshotSession]
+    ) -> [SessionDaySection] {
+        let calendar = Calendar.current
+        var today: [ScreenshotGrouping.ScreenshotSession] = []
+        var yesterday: [ScreenshotGrouping.ScreenshotSession] = []
+        var earlier: [ScreenshotGrouping.ScreenshotSession] = []
+
+        for session in sessions {
+            if calendar.isDateInToday(session.startDate) {
+                today.append(session)
+            } else if calendar.isDateInYesterday(session.startDate) {
+                yesterday.append(session)
+            } else {
+                earlier.append(session)
+            }
+        }
+
+        return [
+            SessionDaySection(id: "today", title: "今天", sessions: today),
+            SessionDaySection(id: "yesterday", title: "昨天", sessions: yesterday),
+            SessionDaySection(id: "earlier", title: "更早", sessions: earlier),
+        ].filter { !$0.sessions.isEmpty }
+    }
+}
