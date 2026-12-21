@@ -74,8 +74,19 @@ final class FrameBridgeTransport: @unchecked Sendable {
         queue.async {
             let now = ProcessInfo.processInfo.systemUptime
             guard let drained = gateBox.drainStagedFrameIfOpen(at: now),
-                  let saved = store.append(drained.payload) else { return }
+                  let saved = store.append(drained.payload, timestamp: now) else { return }
             onEvent(.frameStored(sessionID: drained.sessionID, index: saved.index, thumbnail: saved.thumbnail))
+        }
+    }
+
+    func trimTail(
+        store: CaptureFrameStore,
+        since cutoffTime: TimeInterval,
+        completion: @escaping @Sendable (Int) -> Void
+    ) {
+        queue.async {
+            let remaining = store.trimTail(since: cutoffTime)
+            completion(remaining)
         }
     }
 
@@ -184,7 +195,7 @@ final class FrameBridgeTransport: @unchecked Sendable {
             let now = ProcessInfo.processInfo.systemUptime
             if let accepted = gateBox.receiveFrame(msg.payload, at: now) {
                 for payload in accepted.payloads {
-                    if let saved = store.append(payload) {
+                    if let saved = store.append(payload, timestamp: now) {
                         onEvent(.frameStored(sessionID: accepted.sessionID, index: saved.index, thumbnail: saved.thumbnail))
                     }
                 }

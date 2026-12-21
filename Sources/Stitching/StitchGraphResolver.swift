@@ -77,12 +77,14 @@ enum StitchGraphResolver {
         images: [CGImage], rawImages: [CGImage]?, poolIndices: [Int]?, ctx: Context, progress: StitchEngine.ProgressHandler
     ) -> Result<ResolvedChain, StitchEngine.StitchError> {
         let maxSkip = max(0, ctx.options.maxSkippedOutliers)
+        let trailingMaxSkip = maxSkip == 0 ? 0 : max(maxSkip, ctx.options.maxTrailingOutliers ?? (ctx.options.backfill != nil ? 12 : maxSkip))
+        let leadingMaxSkip = oriented.orderAdjustment == .reversed ? trailingMaxSkip : maxSkip
         let monotonic: Result<ResolvedChain, StitchEngine.StitchError>
-        switch findInitialConnection(nodes: oriented.nodes, maxSkip: maxSkip, ctx: ctx) {
+        switch findInitialConnection(nodes: oriented.nodes, maxSkip: maxSkip, leadingMaxSkip: leadingMaxSkip, ctx: ctx) {
         case .failure(let error): monotonic = .failure(error)
         case .success(let start):
             monotonic = walkChain(
-                nodes: oriented.nodes, initial: start, maxSkip: maxSkip, ctx: ctx,
+                nodes: oriented.nodes, initial: start, maxSkip: maxSkip, trailingMaxSkip: trailingMaxSkip, ctx: ctx,
                 orderAdjustment: oriented.orderAdjustment, resolvedOrder: oriented.resolvedOrder, progress: progress
             )
         }
@@ -151,11 +153,11 @@ enum StitchGraphResolver {
     }
 
     private static func findInitialConnection(
-        nodes: [Node], maxSkip: Int, ctx: Context
+        nodes: [Node], maxSkip: Int, leadingMaxSkip: Int, ctx: Context
     ) -> Result<InitialStep, StitchEngine.StitchError> {
         let count = nodes.count
         var firstFailure: OverlapResult?
-        let maxStart = min(maxSkip, count - 2)
+        let maxStart = min(leadingMaxSkip, count - 2)
         for start in 0...maxStart {
             let maxTarget = min(count - 1, start + 1 + maxSkip)
             for target in (start + 1)...maxTarget {
@@ -178,7 +180,7 @@ enum StitchGraphResolver {
     }
 
     private static func walkChain(
-        nodes: [Node], initial: InitialStep, maxSkip: Int, ctx: Context,
+        nodes: [Node], initial: InitialStep, maxSkip: Int, trailingMaxSkip: Int, ctx: Context,
         orderAdjustment: OrderAdjustment, resolvedOrder: [Int], progress: StitchEngine.ProgressHandler
     ) -> Result<ResolvedChain, StitchEngine.StitchError> {
         var state = WalkState(items: initial.items, skipped: initial.skipped, backfilled: initial.backfilled, anchor: initial.anchor, index: initial.next)
@@ -192,7 +194,7 @@ enum StitchGraphResolver {
                 state.items.append(contentsOf: segs); state.backfilled += added
                 state.anchor = state.index; state.index += 1
             case .failed(let directResult):
-                if let error = handleStepFailure(directResult: directResult, state: &state, nodes: nodes, buffers: buffers, maxSkip: maxSkip, ctx: ctx) {
+                if let error = handleStepFailure(directResult: directResult, state: &state, nodes: nodes, buffers: buffers, maxSkip: maxSkip, trailingMaxSkip: trailingMaxSkip, ctx: ctx) {
                     return .failure(error)
                 }
             }
@@ -206,7 +208,7 @@ enum StitchGraphResolver {
 
     private static func handleStepFailure(
         directResult: OverlapResult, state: inout WalkState, nodes: [Node],
-        buffers: [PixelBuffer?], maxSkip: Int, ctx: Context
+        buffers: [PixelBuffer?], maxSkip: Int, trailingMaxSkip: Int, ctx: Context
     ) -> StitchEngine.StitchError? {
         let backtrack = ScrollDirectionResolver.detectMinorBacktrackSkip(
             anchor: state.anchor, failingAt: state.index, buffers: buffers, config: ctx.options.detectorConfig
@@ -234,12 +236,12 @@ enum StitchGraphResolver {
             finishTrailingRescue(state: &state, nodes: nodes, backtrackSkipped: skippedCount, ctx: ctx)
             return nil
         case .none:
-            return handleNonBacktrackFailure(directResult: directResult, state: &state, nodes: nodes, maxSkip: maxSkip, ctx: ctx)
+            return handleNonBacktrackFailure(directResult: directResult, state: &state, nodes: nodes, buffers: buffers, maxSkip: maxSkip, trailingMaxSkip: trailingMaxSkip, ctx: ctx)
         }
     }
 
     private static func handleNonBacktrackFailure(
-        directResult: OverlapResult, state: inout WalkState, nodes: [Node], maxSkip: Int, ctx: Context
+        directResult: OverlapResult, state: inout WalkState, nodes: [Node], buffers: [PixelBuffer?], maxSkip: Int, trailingMaxSkip: Int, ctx: Context
     ) -> StitchEngine.StitchError? {
         if let jumped = lookAheadSkip(from: state.anchor, failingAt: state.index, nodes: nodes, maxSkip: maxSkip, ctx: ctx) {
             state.skipped.append(contentsOf: state.index..<jumped.target)
@@ -247,7 +249,8 @@ enum StitchGraphResolver {
             state.anchor = jumped.target; state.index = jumped.target + 1
             return nil
         }
-        if nodes.count - state.index <= maxSkip {
+        let trailingCount = nodes.count - state.index
+        if trailingCount <= maxSkip || (trailingCount <= trailingMaxSkip && state.items.count >= 2 && ScrollDirectionResolver.isTrailingNonScrollRun(buffers: buffers, from: state.index, config: ctx.options.detectorConfig)) {
             finishTrailingRescue(state: &state, nodes: nodes, backtrackSkipped: 0, ctx: ctx)
             return nil
         }

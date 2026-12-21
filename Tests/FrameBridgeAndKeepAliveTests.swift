@@ -118,9 +118,11 @@ final class FrameBridgeAndKeepAliveTests: XCTestCase {
 
         let started = server.gateBox.startBroadcast(at: clock.now)
         server.handleEvent(.started(sessionID: started.sessionID, readyAt: started.readyAt))
-        let thumb = makeDummyThumbnail()
-        server.handleEvent(.frameStored(sessionID: started.sessionID, index: 0, thumbnail: thumb))
-        server.handleEvent(.frameStored(sessionID: started.sessionID, index: 1, thumbnail: thumb))
+        let pngData = makeDummyPNGData()
+        let saved0 = server.frameStore.append(pngData, timestamp: clock.now)!
+        let saved1 = server.frameStore.append(pngData, timestamp: clock.now + 0.1)!
+        server.handleEvent(.frameStored(sessionID: started.sessionID, index: saved0.index, thumbnail: saved0.thumbnail))
+        server.handleEvent(.frameStored(sessionID: started.sessionID, index: saved1.index, thumbnail: saved1.thumbnail))
         XCTAssertEqual(server.frameCount, 2)
         XCTAssertTrue(server.isBroadcastActive)
 
@@ -201,9 +203,9 @@ final class FrameBridgeAndKeepAliveTests: XCTestCase {
         suite.defaults.removePersistentDomain(forName: suite.name)
     }
 
-    private func makeDummyThumbnail() -> UIImage {
+    private func makeDummyPNGData() -> Data {
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8))
-        return renderer.image { ctx in
+        return renderer.pngData { ctx in
             UIColor.systemBlue.setFill()
             ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
         }

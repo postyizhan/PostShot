@@ -81,6 +81,8 @@ final class StitchEngine: @unchecked Sendable {
         var removeScrollIndicator: Bool = true
         /// Maximum consecutive non-connecting frames (e.g. Control Center) skipped automatically.
         var maxSkippedOutliers: Int = 3
+        /// Optional higher cap for trailing non-scroll outlier runs (e.g. App Switcher transitions).
+        var maxTrailingOutliers: Int? = nil
         var backfill: FrameBackfillSource? = nil
         var autoDetectScrollDirection: Bool = true
         var allowAutoReorder: Bool = false

@@ -203,6 +203,7 @@ final class StitchViewModel: ObservableObject {
         options.headerMode = headerMode; options.keepFooter = keepFooter
         options.removeScrollIndicator = removeScrollIndicator
         options.autoDetectScrollDirection = true; options.allowAutoReorder = !isRecordingSource
+        options.maxTrailingOutliers = isRecordingSource ? 12 : nil
         if let store = recordingStore {
             let indices = images.compactMap(\.poolIndex)
             if indices.count == images.count {

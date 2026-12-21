@@ -149,6 +149,7 @@ final class FrameBridgeServer: ObservableObject {
             transport.ensureListening()
         }
         let now = clock()
+        let wasRecording = (capturePhase == .recording)
         if let scheduled = gateBox.setHostForeground(isForeground, at: now) {
             scheduleReadyTimer(until: scheduled)
         } else {
@@ -158,6 +159,18 @@ final class FrameBridgeServer: ObservableObject {
             }
             syncStatusFromGate()
         }
+        if isForeground && waitForAppSwitch && wasRecording {
+            let cutoff = now - CaptureStartGate.appSwitchSettleFloor
+            let remaining = frameStore.trimTail(since: cutoff)
+            prunePreviews(keepingCount: remaining)
+            transport.trimTail(store: frameStore, since: cutoff) { [weak self] finalRemaining in
+                Task { @MainActor in self?.prunePreviews(keepingCount: finalRemaining) }
+            }
+        }
+    }
+
+    private func prunePreviews(keepingCount count: Int) {
+        previews.removeAll { $0.poolIndex >= count }
     }
 
     private func scheduleReadyTimer(until readyAt: TimeInterval?) {
@@ -261,7 +274,7 @@ final class FrameBridgeServer: ObservableObject {
             onBroadcastActivityChanged?(true)
             scheduleReadyTimer(until: readyAt)
         case .frameStored(let sessionID, let index, let thumbnail):
-            guard sessionID >= activeSessionID else { return }
+            guard sessionID >= activeSessionID, index < frameStore.count else { return }
             adoptSession(sessionID)
             previews.append(CapturedPreview(poolIndex: index, thumbnail: thumbnail))
             syncStatusFromGate()

@@ -144,6 +144,23 @@ enum ScrollDirectionResolver {
         return OverlapDetector.detect(top: b, bottom: a, config: config).status == .matched
     }
 
+    /// Returns `true` when `buffers[startIndex...]` contains no genuine forward vertical-scroll
+    /// continuation (e.g. App Switcher animation, Control Center, Home screen, or static host UI).
+    static func isTrailingNonScrollRun(
+        buffers: [PixelBuffer?], from startIndex: Int, config: OverlapDetector.Config
+    ) -> Bool {
+        guard startIndex >= 0, startIndex + 1 < buffers.count else { return true }
+        for i in startIndex..<(buffers.count - 1) {
+            guard let a = buffers[i], let b = buffers[i + 1], a.height > 0 else { continue }
+            let result = OverlapDetector.detect(top: a, bottom: b, config: config)
+            let minAdvance = max(8, Int(Float(a.height) * 0.04))
+            if result.status == .matched, max(0, a.height - result.overlap) >= minAdvance {
+                return false
+            }
+        }
+        return true
+    }
+
     private static func evaluatePair(
         _ a: PixelBuffer?, _ b: PixelBuffer?, config: OverlapDetector.Config
     ) -> (vote: Int, score: Float, shift: Int, isDuplicate: Bool, fwd: OverlapResult?, rev: OverlapResult?) {

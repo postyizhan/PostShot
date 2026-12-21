@@ -15,6 +15,7 @@ final class CaptureFrameStore: @unchecked Sendable {
         let index: Int
         let fileURL: URL
         let signature: [Float]
+        let timestamp: TimeInterval
     }
 
     private let lock = NSLock()
@@ -36,7 +37,9 @@ final class CaptureFrameStore: @unchecked Sendable {
     }
 
     /// Writes one encoded frame to disk and returns its pool index plus a small UI preview image.
-    func append(_ data: Data) -> (index: Int, thumbnail: UIImage)? {
+    func append(
+        _ data: Data, timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) -> (index: Int, thumbnail: UIImage)? {
         guard !data.isEmpty,
               let thumbCG = Self.makeThumbnailCGImage(from: data, maxPixel: 240),
               let sig = Self.signature(from: thumbCG) else { return nil }
@@ -65,9 +68,27 @@ final class CaptureFrameStore: @unchecked Sendable {
             lock.unlock()
             return nil
         }
-        entries.append(Entry(index: finalIndex, fileURL: storedURL, signature: sig))
+        entries.append(Entry(index: finalIndex, fileURL: storedURL, signature: sig, timestamp: timestamp))
         lock.unlock()
         return (finalIndex, UIImage(cgImage: thumbCG))
+    }
+
+    /// Removes trailing contiguous entries whose timestamp is at or after `cutoffTime` and deletes
+    /// their disk files, returning the number of remaining entries in the pool.
+    @discardableResult
+    func trimTail(since cutoffTime: TimeInterval) -> Int {
+        lock.lock()
+        var removedURLs: [URL] = []
+        while let last = entries.last, last.timestamp >= cutoffTime {
+            removedURLs.append(last.fileURL)
+            entries.removeLast()
+        }
+        let remaining = entries.count
+        lock.unlock()
+        for url in removedURLs {
+            try? FileManager.default.removeItem(at: url)
+        }
+        return remaining
     }
 
     /// Deletes all stored frame files and prepares a fresh temporary directory.
@@ -99,25 +120,28 @@ final class CaptureFrameStore: @unchecked Sendable {
 
     /// Selects a sparse primary keyframe subset (~`strideFraction` scroll per step) from the dense
     /// pool while keeping intermediate frames on disk for `StitchEngine` gap backfill.
+    /// Automatically trims trailing app-switcher / off-app transition signatures before selection.
     func selectPrimaryIndices(strideFraction: Float = 0.24) -> [Int] {
         lock.lock()
         let snapshot = entries
         lock.unlock()
-        guard snapshot.count > 2 else { return snapshot.map(\.index) }
+        let trimmedCount = Self.trimmedSessionEndCount(signatures: snapshot.map(\.signature))
+        let active = Array(snapshot.prefix(trimmedCount))
+        guard active.count > 2 else { return active.map(\.index) }
 
         var cfg = FrameSelector.Config()
         cfg.minInterval = 0
         cfg.minScrollFraction = strideFraction
-        cfg.maxFrames = snapshot.count
+        cfg.maxFrames = active.count
         let selector = FrameSelector.Engine(config: cfg)
 
         var chosen: [Int] = []
-        for (step, entry) in snapshot.enumerated() {
+        for (step, entry) in active.enumerated() {
             if selector.consider(entry.signature, at: TimeInterval(step)).isKeep {
                 chosen.append(entry.index)
             }
         }
-        if let last = snapshot.last, chosen.last != last.index {
+        if let last = active.last, chosen.last != last.index {
             if let prevIdx = chosen.last {
                 let prevSig = snapshot[prevIdx].signature
                 if FrameSelector.meanAbsDiff(prevSig, last.signature) >= cfg.duplicateThreshold {
@@ -128,9 +152,120 @@ final class CaptureFrameStore: @unchecked Sendable {
             }
         }
         if chosen.count < 2 {
-            return [snapshot[0].index, snapshot[snapshot.count - 1].index]
+            return [active[0].index, active[active.count - 1].index]
         }
         return chosen
+    }
+
+    /// Pure detector that returns the session prefix length after excluding trailing off-app
+    /// transition frames (e.g. App Switcher carousel, Control Center, or host UI).
+    static func trimmedSessionEndCount(signatures: [[Float]], gridSize: Int = 64) -> Int {
+        guard signatures.count >= 4, gridSize >= 16,
+              signatures.allSatisfy({ $0.count == gridSize * gridSize }) else {
+            return signatures.count
+        }
+        let medoidIdx = chromeMedoidIndex(signatures: signatures, gridSize: gridSize)
+        let diffs = signatures.map { chromeDiff($0, signatures[medoidIdx], gridSize: gridSize) }
+        let sorted = diffs.sorted()
+        let medianDiff = sorted[sorted.count / 2]
+        let outlierThreshold = max(0.085, medianDiff * 2.5 + 0.03)
+
+        var end = signatures.count
+        var trimmedAny = false
+        while end > 2 {
+            let idx = end - 1
+            if diffs[idx] > outlierThreshold,
+               !isDenseVerticalScroll(prev: signatures[idx - 1], curr: signatures[idx], gridSize: gridSize) {
+                end -= 1
+                trimmedAny = true
+            } else {
+                break
+            }
+        }
+        if trimmedAny {
+            var checks = 0
+            while end > 2 && checks < 2 {
+                let idx = end - 1
+                let abrupt = !isDenseVerticalScroll(prev: signatures[idx - 1], curr: signatures[idx], gridSize: gridSize)
+                    && activeBandDiff(signatures[idx - 1], signatures[idx], gridSize: gridSize) >= 0.045
+                    && chromeDiff(signatures[idx - 1], signatures[idx], gridSize: gridSize) >= 0.045
+                guard abrupt else { break }
+                end -= 1
+                checks += 1
+            }
+        }
+        return end >= 2 ? end : signatures.count
+    }
+
+    private static func chromeMedoidIndex(signatures: [[Float]], gridSize: Int) -> Int {
+        var bestIdx = 0
+        var bestTotal: Float = .greatestFiniteMagnitude
+        for i in signatures.indices {
+            var sum: Float = 0
+            for j in signatures.indices where i != j {
+                sum += chromeDiff(signatures[i], signatures[j], gridSize: gridSize)
+            }
+            if sum < bestTotal {
+                bestTotal = sum
+                bestIdx = i
+            }
+        }
+        return bestIdx
+    }
+
+    private static func chromeDiff(_ a: [Float], _ b: [Float], gridSize: Int) -> Float {
+        let topStart = max(0, gridSize * 3 / 64)
+        let topEnd = min(gridSize, max(topStart + 1, gridSize * 9 / 64))
+        let botStart = max(0, gridSize * 55 / 64)
+        let botEnd = min(gridSize, max(botStart + 1, gridSize * 61 / 64))
+        var sum: Float = 0
+        var count = 0
+        for row in topStart..<topEnd {
+            let base = row * gridSize
+            for col in 0..<gridSize { sum += abs(a[base + col] - b[base + col]) }
+            count += gridSize
+        }
+        for row in botStart..<botEnd {
+            let base = row * gridSize
+            for col in 0..<gridSize { sum += abs(a[base + col] - b[base + col]) }
+            count += gridSize
+        }
+        return count > 0 ? sum / Float(count) : 0
+    }
+
+    private static func activeBandDiff(_ a: [Float], _ b: [Float], gridSize: Int) -> Float {
+        let startRow = gridSize / 8
+        let endRow = gridSize - startRow
+        let startIdx = startRow * gridSize
+        let endIdx = endRow * gridSize
+        let count = endIdx - startIdx
+        guard count > 0 else { return 0 }
+        var sum: Float = 0
+        for i in startIdx..<endIdx { sum += abs(a[i] - b[i]) }
+        return sum / Float(count)
+    }
+
+    private static func isDenseVerticalScroll(prev: [Float], curr: [Float], gridSize: Int) -> Bool {
+        let startRow = gridSize / 8
+        let endRow = gridSize - startRow
+        let rowCount = endRow - startRow
+        let maxShift = min(18, rowCount / 2)
+        guard maxShift >= 1 else { return false }
+        let zeroLag = activeBandDiff(prev, curr, gridSize: gridSize)
+        var best: Float = .greatestFiniteMagnitude
+        for s in 1...maxShift {
+            let count = (rowCount - s) * gridSize
+            let base = startRow * gridSize
+            let shifted = (startRow + s) * gridSize
+            var downSum: Float = 0, upSum: Float = 0
+            for i in 0..<count {
+                downSum += abs(curr[base + i] - prev[shifted + i])
+                upSum += abs(prev[base + i] - curr[shifted + i])
+            }
+            let inv = 1.0 / Float(count)
+            best = min(best, min(downSum * inv, upSum * inv))
+        }
+        return best < 0.045 && best < zeroLag * 0.65
     }
 
     private func url(for poolIndex: Int) -> URL? {
