@@ -126,6 +126,25 @@ final class RedactProcessorAndDetectorTests: XCTestCase {
         ))
     }
 
+    func testDetectRegionsRunsCleanlyOnSyntheticImage() async throws {
+        let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil,
+            width: 120,
+            height: 120,
+            bitsPerComponent: 8,
+            bytesPerRow: 120 * 4,
+            space: cs,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: 120, height: 120))
+        let blankImage = try XCTUnwrap(ctx.makeImage())
+
+        let regions = await AutoRedactDetector.detectRegions(in: blankImage)
+        XCTAssertTrue(regions.isEmpty)
+    }
+
     // MARK: - RedactImageProcessor Tests
 
     func testPixelateAndBlurSmoothHighContrastStripesWithoutTransparentEdgeLeak() throws {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import CoreGraphics
 import Foundation
+import OSLog
 import Vision
 
 /// Sensitive entity categories supported by on-device Vision auto-redaction.
@@ -51,6 +52,7 @@ struct AutoRedactRegion: Identifiable, Equatable, Hashable, Sendable {
 /// Zero-dependency Apple Vision detector for avatars, nicknames, mobile numbers, and currency amounts.
 enum AutoRedactDetector {
 
+    private static let logger = Logger(subsystem: "com.postshot.app", category: "AutoRedactDetector")
     private static let phoneRegex = try? NSRegularExpression(
         pattern: #"(?<!\d)1[3-9]\d(?:[ -]?\d{4}){2}(?!\d)|(?<!\d)1[3-9]\d[ -]?\*{4}[ -]?\d{4}(?!\d)"#
     )
@@ -94,9 +96,7 @@ enum AutoRedactDetector {
 
     /// Detects avatars, nicknames, phone numbers, and amounts asynchronously off the main thread.
     static func detectRegions(in cgImage: CGImage) async -> [AutoRedactRegion] {
-        await Task.detached(priority: .userInitiated) {
-            detectRegionsSync(in: cgImage)
-        }.value
+        await detectRegionsAsync(in: cgImage)
     }
 }
 
@@ -113,7 +113,7 @@ private extension AutoRedactDetector {
     struct OCREntry {
         let text: String
         let rect: CGRect
-        let candidate: VNRecognizedText?
+        let candidate: RecognizedText?
         let bandY: Int
         let bandHeight: Int
     }
@@ -153,7 +153,7 @@ private extension AutoRedactDetector {
         return true
     }
 
-    static func detectRegionsSync(in cgImage: CGImage) -> [AutoRedactRegion] {
+    static func detectRegionsAsync(in cgImage: CGImage) async -> [AutoRedactRegion] {
         let width = cgImage.width, height = cgImage.height
         guard width > 0, height > 0 else { return [] }
         let bands = verticalBands(width: width, height: height)
@@ -162,16 +162,18 @@ private extension AutoRedactDetector {
         var textEntries: [OCREntry] = []
 
         for band in bands {
+            guard !Task.isCancelled else { return [] }
             guard let chunk = band.height == height
                 ? cgImage
                 : cgImage.cropping(to: CGRect(x: 0, y: band.y, width: width, height: band.height)) else {
                 continue
             }
-            let result = scanBand(chunk, bandY: band.y, bandHeight: band.height, totalHeight: height)
+            let result = await scanBand(chunk, bandY: band.y, bandHeight: band.height, totalHeight: height)
             avatarRegions.append(contentsOf: result.avatars)
             textEntries.append(contentsOf: result.texts)
         }
 
+        guard !Task.isCancelled else { return [] }
         let uniqueAvatars = deduplicate(avatarRegions)
         let avatarRects = uniqueAvatars.map(\.normalizedRect)
         let sensitiveTexts = classifyEntries(textEntries, avatarRects: avatarRects, totalHeight: height)
@@ -199,31 +201,54 @@ private extension AutoRedactDetector {
         bandY: Int,
         bandHeight: Int,
         totalHeight: Int
-    ) -> (avatars: [AutoRedactRegion], texts: [OCREntry]) {
-        let faceReq = VNDetectFaceRectanglesRequest()
-        let textReq = VNRecognizeTextRequest()
-        textReq.recognitionLanguages = ["zh-Hans", "en-US"]
-        textReq.recognitionLevel = .accurate
-        textReq.usesLanguageCorrection = false
+    ) async -> (avatars: [AutoRedactRegion], texts: [OCREntry]) {
+        let faceRequest = DetectFaceRectanglesRequest()
+        var textRequest = RecognizeTextRequest()
+        textRequest.recognitionLanguages = [
+            Locale.Language(identifier: "zh-Hans"),
+            Locale.Language(identifier: "en-US")
+        ]
+        textRequest.recognitionLevel = .accurate
+        textRequest.usesLanguageCorrection = false
+        let configuredTextRequest = textRequest
 
-        let handler = VNImageRequestHandler(cgImage: image, options: [:])
-        try? handler.perform([faceReq, textReq])
+        async let faceResults = perform(faceRequest, on: image, label: "Face detection", bandY: bandY)
+        async let textResults = perform(configuredTextRequest, on: image, label: "Text recognition", bandY: bandY)
+        let (faces, recognizedTexts) = await (faceResults, textResults)
 
-        let avatars: [AutoRedactRegion] = (faceReq.results ?? []).compactMap { obs in
-            let local = topDownNormalizedRect(fromVisionRect: obs.boundingBox)
+        let avatars: [AutoRedactRegion] = faces.compactMap { obs in
+            let local = topDownNormalizedRect(fromVisionRect: obs.boundingBox.cgRect)
             let expanded = expandAvatarRect(local)
             let global = mapToGlobal(expanded, bandY: bandY, bandHeight: bandHeight, totalHeight: totalHeight)
             guard global.width > 0.005, global.height > 0.005 else { return nil }
             return AutoRedactRegion(category: .avatar, normalizedRect: global)
         }
 
-        let texts: [OCREntry] = (textReq.results ?? []).compactMap { obs in
+        let texts: [OCREntry] = recognizedTexts.compactMap { obs in
             guard let top = obs.topCandidates(1).first else { return nil }
-            let local = topDownNormalizedRect(fromVisionRect: obs.boundingBox)
+            let local = topDownNormalizedRect(fromVisionRect: obs.boundingBox.cgRect)
             let global = mapToGlobal(local, bandY: bandY, bandHeight: bandHeight, totalHeight: totalHeight)
             return OCREntry(text: top.string, rect: global, candidate: top, bandY: bandY, bandHeight: bandHeight)
         }
         return (avatars, texts)
+    }
+
+    static func perform<R: ImageProcessingRequest, T>(
+        _ request: R,
+        on image: CGImage,
+        label: String,
+        bandY: Int
+    ) async -> [T] where R.Result == [T] {
+        do {
+            return try await request.perform(on: image)
+        } catch is CancellationError {
+            return []
+        } catch {
+            if !Task.isCancelled {
+                logger.error("\(label, privacy: .public) failed at band y=\(bandY): \(error.localizedDescription, privacy: .public)")
+            }
+            return []
+        }
     }
 
     static func classifyEntries(
@@ -249,10 +274,10 @@ private extension AutoRedactDetector {
         guard let candidate = entry.candidate,
               match.substring.count < trimmed.count,
               let fullRange = entry.text.range(of: match.substring),
-              let box = try? candidate.boundingBox(for: fullRange) else {
+              let box = candidate.boundingBox(for: fullRange) else {
             return entry.rect
         }
-        let local = topDownNormalizedRect(fromVisionRect: box.boundingBox)
+        let local = topDownNormalizedRect(fromVisionRect: box.boundingBox.cgRect)
         return mapToGlobal(local, bandY: entry.bandY, bandHeight: entry.bandHeight, totalHeight: totalHeight)
     }
 
