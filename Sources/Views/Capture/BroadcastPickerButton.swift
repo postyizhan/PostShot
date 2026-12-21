@@ -11,15 +11,26 @@ struct BroadcastPickerButton: UIViewRepresentable {
     let extensionBundleID: String
     var accessibilityLabel: String
     var onPressChange: (Bool) -> Void = { _ in }
+    var onActivate: () -> Void = {}
 
     func makeUIView(context: Context) -> BroadcastPickerHostView {
         let view = BroadcastPickerHostView(frame: .zero)
-        view.configure(extensionID: extensionBundleID, label: accessibilityLabel, onPressChange: onPressChange)
+        view.configure(
+            extensionID: extensionBundleID,
+            label: accessibilityLabel,
+            onPressChange: onPressChange,
+            onActivate: onActivate
+        )
         return view
     }
 
     func updateUIView(_ uiView: BroadcastPickerHostView, context: Context) {
-        uiView.configure(extensionID: extensionBundleID, label: accessibilityLabel, onPressChange: onPressChange)
+        uiView.configure(
+            extensionID: extensionBundleID,
+            label: accessibilityLabel,
+            onPressChange: onPressChange,
+            onActivate: onActivate
+        )
     }
 }
 
@@ -28,6 +39,7 @@ final class BroadcastPickerHostView: UIView {
     private weak var wiredButton: UIButton?
     private var accessibilityText = ""
     private var onPressChange: ((Bool) -> Void)?
+    private var onActivate: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -42,10 +54,16 @@ final class BroadcastPickerHostView: UIView {
 
     required init?(coder: NSCoder) { nil }
 
-    func configure(extensionID: String, label: String, onPressChange: @escaping (Bool) -> Void) {
+    func configure(
+        extensionID: String,
+        label: String,
+        onPressChange: @escaping (Bool) -> Void,
+        onActivate: @escaping () -> Void = {}
+    ) {
         picker.preferredExtension = extensionID
         accessibilityText = label
         self.onPressChange = onPressChange
+        self.onActivate = onActivate
         wiredButton?.accessibilityLabel = label
     }
 
@@ -68,8 +86,10 @@ final class BroadcastPickerHostView: UIView {
             self, action: #selector(pressEnded),
             for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit]
         )
+        button.addTarget(self, action: #selector(activated), for: .touchUpInside)
     }
 
     @objc private func pressBegan() { onPressChange?(true) }
     @objc private func pressEnded() { onPressChange?(false) }
+    @objc private func activated() { onActivate?() }
 }

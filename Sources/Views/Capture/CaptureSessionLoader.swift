@@ -11,6 +11,7 @@ final class CaptureSessionLoader: ObservableObject {
     @Published var errorMessage: String?
 
     private var preparedToken: Int?
+    private var inFlightToken: Int?
     private var task: Task<Void, Never>?
 
     func prepare(store: CaptureFrameStore, token: Int, onReady: @escaping () -> Void) {
@@ -18,8 +19,14 @@ final class CaptureSessionLoader: ObservableObject {
             onReady()
             return
         }
-        guard !isProcessing else { return }
+        if isProcessing {
+            guard inFlightToken != token else { return }
+            task?.cancel()
+            task = nil
+            inFlightToken = nil
+        }
         isProcessing = true
+        inFlightToken = token
         task = Task { [weak self] in
             let model = StitchViewModel(autoSuggestCrop: true)
             await model.loadFromStore(store)
@@ -27,6 +34,7 @@ final class CaptureSessionLoader: ObservableObject {
             guard let self, !Task.isCancelled else { return }
             self.isProcessing = false
             self.task = nil
+            self.inFlightToken = nil
             guard !model.images.isEmpty else {
                 self.errorMessage = model.errorMessage ?? "采集到的帧无法解码，请重新录制。"
                 return
@@ -40,6 +48,7 @@ final class CaptureSessionLoader: ObservableObject {
     func discard() {
         task?.cancel()
         task = nil
+        inFlightToken = nil
         isProcessing = false
         preparedModel = nil
         preparedToken = nil

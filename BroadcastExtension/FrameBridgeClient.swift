@@ -68,7 +68,7 @@ final class FrameBridgeClient {
                 done.signal()
             })
         }
-        _ = done.wait(timeout: .now() + .milliseconds(400))
+        _ = done.wait(timeout: .now() + .milliseconds(1000))
         queue.sync {
             connection?.cancel()
             connection = nil

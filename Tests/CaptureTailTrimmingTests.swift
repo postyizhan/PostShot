@@ -9,18 +9,9 @@ import XCTest
 private final class TailTrimTestClock: @unchecked Sendable {
     private let lock = NSLock()
     private var value: TimeInterval
-
-    init(_ initial: TimeInterval = 10.0) { self.value = initial }
-    var now: TimeInterval {
-        lock.lock()
-        defer { lock.unlock() }
-        return value
-    }
-    func advance(by delta: TimeInterval) {
-        lock.lock()
-        value += delta
-        lock.unlock()
-    }
+    init(_ initial: TimeInterval = 10.0) { value = initial }
+    var now: TimeInterval { lock.lock(); defer { lock.unlock() }; return value }
+    func advance(by delta: TimeInterval) { lock.lock(); value += delta; lock.unlock() }
 }
 
 /// Deterministic regression tests covering all three layers of trailing App Switcher / Control
@@ -81,6 +72,51 @@ final class CaptureTailTrimmingTests: XCTestCase {
 
         let kept = CaptureFrameStore.trimmedSessionEndCount(signatures: signatures, gridSize: grid)
         XCTAssertEqual(kept, signatures.count, "Smooth borderless full-screen scroll must never be trimmed")
+    }
+
+    func testTrimmedSessionEndCountPreservesHalfRowHighContrastScroll() {
+        let grid = 64
+        let strip = makeHighContrastStrip(width: grid, height: 140)
+        var sigs: [[Float]] = []
+        for i in 0..<10 {
+            sigs.append(sampleBilinear(strip: strip, width: grid, height: grid, startRow: Float(i) * 4.5))
+        }
+        XCTAssertEqual(CaptureFrameStore.trimmedSessionEndCount(signatures: sigs, gridSize: grid), sigs.count)
+    }
+
+    func testTrimmedSessionEndCountPreservesFastFlickOver18Rows() {
+        let grid = 64
+        let strip = makeHighContrastStrip(width: grid, height: 260)
+        var sigs: [[Float]] = []
+        for i in 0..<8 {
+            sigs.append(sampleBilinear(strip: strip, width: grid, height: grid, startRow: Float(i * 22)))
+        }
+        XCTAssertEqual(CaptureFrameStore.trimmedSessionEndCount(signatures: sigs, gridSize: grid), sigs.count)
+    }
+
+    func testTrimmedSessionEndCountShortFourFrameSequenceTrimsViaLowerMedian() {
+        let grid = 64
+        let realBody = makeHighContrastStrip(width: grid, height: 120)
+        let real0 = makeChromeSignature(body: realBody, startRow: 0, grid: grid, chrome: 0.35)
+        let real1 = makeChromeSignature(body: realBody, startRow: 20, grid: grid, chrome: 0.35)
+        let out0 = [Float](repeating: 0.85, count: grid * grid)
+        let out1 = [Float](repeating: 0.92, count: grid * grid)
+        let kept = CaptureFrameStore.trimmedSessionEndCount(signatures: [real0, real1, out0, out1], gridSize: grid)
+        XCTAssertEqual(kept, 2)
+    }
+
+    func testTrimmedSessionEndCountHandles240FramesQuickly() {
+        let grid = 64
+        let strip = makeHighContrastStrip(width: grid, height: 320)
+        var sigs: [[Float]] = (0..<236).map { i in
+            makeChromeSignature(body: strip, startRow: i % 180, grid: grid, chrome: 0.30)
+        }
+        for j in 0..<4 { sigs.append([Float](repeating: 0.85 + Float(j) * 0.03, count: grid * grid)) }
+        let start = CFAbsoluteTimeGetCurrent()
+        let kept = CaptureFrameStore.trimmedSessionEndCount(signatures: sigs, gridSize: grid)
+        let elapsed = CFAbsoluteTimeGetCurrent() - start
+        XCTAssertEqual(kept, 236)
+        XCTAssertLessThan(elapsed, 0.5, "trimmedSessionEndCount(N=240) took \(elapsed)s")
     }
 
     // MARK: - 2. Timestamp Tail Rollback (Store & Server)
@@ -204,7 +240,101 @@ final class CaptureTailTrimmingTests: XCTestCase {
         }
     }
 
+    func testReversedRecordingSkipsFiveTrailingAppSwitcherFramesAndRescuesTop() {
+        let w = 64, winH = 360, source = makeTexturedGray(width: w, height: 1800, seed: 919)
+        let store = CaptureFrameStore()
+        defer { store.reset() }
+        // Reversed scroll: pool 0 is bottom (startRow=600) scrolling up to pool 4 top (startRow=0).
+        for i in 0...4 {
+            let img = crop(source, startRow: (4 - i) * 150, height: winH)
+            XCTAssertNotNil(store.append(encodePNG(img), timestamp: TimeInterval(i)))
+        }
+        for j in 0..<5 {
+            let cc = makeTexturedGray(width: w, height: winH, seed: UInt64(6000 + j * 113))
+            XCTAssertNotNil(store.append(encodePNG(cc), timestamp: TimeInterval(5 + j)))
+        }
+        // Sparse list omits pool[3] so rescueLeadingPool must pull it back in after skipping 5 off-app frames.
+        let sparseIndices = [0, 1, 2, 5, 6, 7, 8, 9]
+        let sparseImages = sparseIndices.compactMap { store.loadCGImage(at: $0) }
+        var options = StitchEngine.Options()
+        options.backfill = FrameBackfillSource(poolIndices: sparseIndices, loadFrame: { store.loadCGImage(at: $0) })
+
+        switch StitchEngine().stitchWithReportSync(images: sparseImages, options: options) {
+        case .success(let report):
+            XCTAssertEqual(report.orderAdjustment, .reversed)
+            XCTAssertEqual(report.skippedIndices.count, 5)
+            XCTAssertGreaterThanOrEqual(report.backfilledCount, 1)
+            XCTAssertEqual(report.image.height, 960, accuracy: 6)
+        case .failure(let error):
+            XCTFail("Expected reversed recording with 5 trailing App Switcher frames to succeed, got \(error)")
+        }
+    }
+
+    func testFastScrollGapBeforeSlowSecondSectionReturnsUnsafeSeam() {
+        assertGapReturnsUnsafeSeam(sectionBStarts: (0..<5).map { 1200 + $0 * 10 })
+    }
+
+    func testFastScrollGapBeforeReversedSecondSectionReturnsUnsafeSeam() {
+        // 6 forward frames beat 5 reversed frames (travel 280 <= 360 so zig-zag stays false),
+        // exercising isTrailingNonScrollRun's bidirectional guard across the fast-scroll gap.
+        let sectionA = (0..<6).map { $0 * 120 }
+        let sectionB = (0..<5).map { 1800 - $0 * 70 }
+        assertGapReturnsUnsafeSeam(sectionAStarts: sectionA, sectionBStarts: sectionB)
+    }
+
+    func testZeroMaxSkippedOutliersWithTrailingOutlierReturnsUnsafeSeam() {
+        let w = 64, winH = 360, source = makeTexturedGray(width: w, height: 1200, seed: 404)
+        var frames = (0..<3).map { crop(source, startRow: $0 * 150, height: winH) }
+        frames.append(makeTexturedGray(width: w, height: winH, seed: 8888))
+        var options = StitchEngine.Options()
+        options.maxSkippedOutliers = 0
+        switch StitchEngine().stitchWithReportSync(images: frames, options: options) {
+        case .success: XCTFail("Expected .unsafeSeam when maxSkippedOutliers == 0")
+        case .failure(.unsafeSeam): break
+        case .failure(let other): XCTFail("Expected .unsafeSeam, got \(other)")
+        }
+    }
+
     // MARK: - Helpers
+
+    private func assertGapReturnsUnsafeSeam(sectionAStarts: [Int] = [0, 150, 300], sectionBStarts: [Int]) {
+        let w = 64, winH = 360, source = makeTexturedGray(width: w, height: 2400, seed: 515)
+        let frames = (sectionAStarts + sectionBStarts).map { crop(source, startRow: $0, height: winH) }
+        switch StitchEngine().stitchWithReportSync(images: frames, options: StitchEngine.Options()) {
+        case .success(let r): XCTFail("Expected .unsafeSeam across gap, skipped=\(r.skippedIndices)")
+        case .failure(.unsafeSeam(let seam)):
+            XCTAssertEqual(seam.topIndex, sectionAStarts.count - 1)
+            XCTAssertEqual(seam.bottomIndex, sectionAStarts.count)
+        case .failure(let other): XCTFail("Expected .unsafeSeam, got \(other)")
+        }
+    }
+
+    private func makeHighContrastStrip(width: Int, height: Int) -> [Float] {
+        var out = [Float](repeating: 0, count: width * height)
+        for y in 0..<height {
+            for x in 0..<width { out[y * width + x] = (((y * 5 + x * 3) ^ (y * 11)) % 7) < 3 ? 0.90 : 0.08 }
+        }
+        return out
+    }
+
+    private func sampleBilinear(strip: [Float], width: Int, height: Int, startRow: Float) -> [Float] {
+        let r0 = Int(floor(startRow)), frac = startRow - Float(r0)
+        var out = [Float](repeating: 0, count: width * height)
+        for y in 0..<height {
+            let aBase = (r0 + y) * width, bBase = (r0 + y + 1) * width
+            for x in 0..<width { out[y * width + x] = strip[aBase + x] * (1 - frac) + strip[bBase + x] * frac }
+        }
+        return out
+    }
+
+    private func makeChromeSignature(body: [Float], startRow: Int, grid: Int, chrome: Float) -> [Float] {
+        var out = [Float](repeating: chrome, count: grid * grid)
+        let top = grid * 10 / 64, bot = grid * 54 / 64
+        for y in top..<bot {
+            for x in 0..<grid { out[y * grid + x] = body[(startRow + y) * grid + x] }
+        }
+        return out
+    }
 
     private func makeTexturedGray(width: Int, height: Int, seed: UInt64) -> CGImage {
         var pixels = [UInt8](repeating: 0, count: width * height)
@@ -223,28 +353,20 @@ final class CaptureTailTrimmingTests: XCTestCase {
         bodySource: CGImage, startRow: Int, width: Int, height: Int,
         topBar: Int, botBar: Int, topFill: UInt8, botFill: UInt8
     ) -> CGImage {
-        let bodyH = height - topBar - botBar
-        let body = crop(bodySource, startRow: startRow, height: bodyH)
-        let bodyPx = grayPixels(body)
+        let bodyPx = grayPixels(crop(bodySource, startRow: startRow, height: height - topBar - botBar))
         var out = [UInt8](repeating: topFill, count: width * height)
-        for y in (height - botBar)..<height {
-            for x in 0..<width { out[y * width + x] = botFill }
-        }
-        let bodyOffset = topBar * width
-        for i in 0..<bodyPx.count { out[bodyOffset + i] = bodyPx[i] }
+        for i in ((height - botBar) * width)..<(width * height) { out[i] = botFill }
+        out.replaceSubrange((topBar * width)..<(topBar * width + bodyPx.count), with: bodyPx)
         return makeGrayImage(width: width, height: height, pixels: out)
     }
 
     private func makeGrayImage(width: Int, height: Int, pixels: [UInt8]) -> CGImage {
         var copy = pixels
-        return copy.withUnsafeMutableBytes { ptr -> CGImage in
-            let ctx = CGContext(
-                data: ptr.baseAddress, width: width, height: height,
-                bitsPerComponent: 8, bytesPerRow: width,
-                space: CGColorSpaceCreateDeviceGray(),
-                bitmapInfo: CGImageAlphaInfo.none.rawValue
-            )!
-            return ctx.makeImage()!
+        return copy.withUnsafeMutableBytes { ptr in
+            CGContext(
+                data: ptr.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+            )!.makeImage()!
         }
     }
 
@@ -252,10 +374,8 @@ final class CaptureTailTrimmingTests: XCTestCase {
         var out = [UInt8](repeating: 0, count: image.width * image.height)
         out.withUnsafeMutableBytes { ptr in
             let ctx = CGContext(
-                data: ptr.baseAddress, width: image.width, height: image.height,
-                bitsPerComponent: 8, bytesPerRow: image.width,
-                space: CGColorSpaceCreateDeviceGray(),
-                bitmapInfo: CGImageAlphaInfo.none.rawValue
+                data: ptr.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
             )!
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         }

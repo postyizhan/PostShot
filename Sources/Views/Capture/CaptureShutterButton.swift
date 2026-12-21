@@ -35,10 +35,16 @@ struct CaptureShutterButton: View {
                     if pressed && style == .idle {
                         onShutterPressed()
                     }
+                },
+                onActivate: {
+                    if style == .idle {
+                        onShutterPressed()
+                    }
                 }
             )
             .frame(width: diameter, height: diameter)
             .clipShape(Circle())
+            .contentShape(Circle())
             .allowsHitTesting(isEnabled)
         }
         .frame(width: diameter + haloInset, height: diameter + haloInset)
@@ -75,6 +81,7 @@ struct CaptureShutterButton: View {
                     .monospacedDigit()
                     .foregroundStyle(.white)
                     .contentTransition(.numericText())
+                    .accessibilityHidden(true)
             }
             if style == .processing {
                 ProgressView().controlSize(.large)

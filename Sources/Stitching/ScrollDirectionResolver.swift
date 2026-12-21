@@ -144,21 +144,53 @@ enum ScrollDirectionResolver {
         return OverlapDetector.detect(top: b, bottom: a, config: config).status == .matched
     }
 
-    /// Returns `true` when `buffers[startIndex...]` contains no genuine forward vertical-scroll
-    /// continuation (e.g. App Switcher animation, Control Center, Home screen, or static host UI).
+    /// Returns `true` when `buffers[startIndex...]` contains no genuine vertical-scroll
+    /// continuation in either direction (e.g. App Switcher animation, Control Center, or static UI).
     static func isTrailingNonScrollRun(
         buffers: [PixelBuffer?], from startIndex: Int, config: OverlapDetector.Config
     ) -> Bool {
-        guard startIndex >= 0, startIndex + 1 < buffers.count else { return true }
-        for i in startIndex..<(buffers.count - 1) {
-            guard let a = buffers[i], let b = buffers[i + 1], a.height > 0 else { continue }
-            let result = OverlapDetector.detect(top: a, bottom: b, config: config)
-            let minAdvance = max(8, Int(Float(a.height) * 0.04))
-            if result.status == .matched, max(0, a.height - result.overlap) >= minAdvance {
-                return false
-            }
+        guard startIndex >= 0, startIndex < buffers.count else { return true }
+        return isNonScrollSlice(buffers: buffers, range: startIndex..<buffers.count, config: config)
+    }
+
+    /// Returns `true` when `buffers[0..<endIndex]` contains no genuine vertical-scroll
+    /// continuation in either direction (guards reversed recording `leadingMaxSkip`).
+    static func isLeadingNonScrollRun(
+        buffers: [PixelBuffer?], upTo endIndex: Int, config: OverlapDetector.Config
+    ) -> Bool {
+        guard endIndex > 0 else { return true }
+        let upper = min(endIndex, buffers.count)
+        return isNonScrollSlice(buffers: buffers, range: 0..<upper, config: config)
+    }
+
+    private static func isNonScrollSlice(
+        buffers: [PixelBuffer?], range: Range<Int>, config: OverlapDetector.Config
+    ) -> Bool {
+        guard range.lowerBound >= 0, range.upperBound <= buffers.count else { return false }
+        if range.contains(where: { buffers[$0] == nil }) { return false }
+        guard range.count >= 2 else { return true }
+        for i in range.lowerBound..<(range.upperBound - 1) {
+            if hasBidirectionalAdvance(buffers[i]!, buffers[i + 1]!, config: config) { return false }
+            if i + 2 < range.upperBound,
+               hasBidirectionalAdvance(buffers[i]!, buffers[i + 2]!, config: config) { return false }
         }
         return true
+    }
+
+    private static func hasBidirectionalAdvance(
+        _ a: PixelBuffer, _ b: PixelBuffer, config: OverlapDetector.Config
+    ) -> Bool {
+        if a.height > 0 {
+            let fwd = OverlapDetector.detect(top: a, bottom: b, config: config)
+            let minFwd = max(4, Int(Float(a.height) * 0.02))
+            if fwd.status == .matched, max(0, a.height - fwd.overlap) >= minFwd { return true }
+        }
+        if b.height > 0 {
+            let rev = OverlapDetector.detect(top: b, bottom: a, config: config)
+            let minRev = max(4, Int(Float(b.height) * 0.02))
+            if rev.status == .matched, max(0, b.height - rev.overlap) >= minRev { return true }
+        }
+        return false
     }
 
     private static func evaluatePair(

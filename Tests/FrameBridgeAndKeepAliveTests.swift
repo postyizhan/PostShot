@@ -165,6 +165,123 @@ final class FrameBridgeAndKeepAliveTests: XCTestCase {
         XCTAssertTrue(server.isBroadcastActive)
     }
 
+    @MainActor
+    func testStaleControlFinishedIgnoredAfterResetAndNewSession() {
+        let suite = makeDefaults()
+        defer { removeDefaults(suite) }
+        let clock = TestClock(30.0)
+        let server = FrameBridgeServer(
+            defaults: suite.defaults, isHostForeground: false, clock: { clock.now }
+        )
+        defer { server.stop() }
+        var finishedCalls = 0
+        server.onBroadcastFinished = { finishedCalls += 1 }
+        let pngData = makeDummyPNGData()
+
+        // Session 1 collects 2 frames, then resets.
+        let first = server.gateBox.startBroadcast(at: clock.now)
+        server.handleEvent(.started(sessionID: first.sessionID, readyAt: first.readyAt))
+        appendFrame(pngData, sessionID: first.sessionID, to: server, at: clock.now)
+        appendFrame(pngData, sessionID: first.sessionID, to: server, at: clock.now + 0.1)
+        server.reset()
+        XCTAssertEqual(server.capturePhase, .ready)
+        XCTAssertEqual(server.recordingSessionToken, 0)
+
+        // Stale finished control from session 1 after reset must be ignored.
+        server.handleEvent(.control(sessionID: first.sessionID, text: "finished 2"))
+        XCTAssertEqual(server.capturePhase, .ready)
+        XCTAssertFalse(server.isFinished)
+        XCTAssertEqual(server.recordingSessionToken, 0)
+        XCTAssertEqual(finishedCalls, 0)
+
+        // Session 2 starts and collects 2 frames; stale session 1 & nil controls are ignored.
+        clock.advance(by: 1.0)
+        let second = server.gateBox.startBroadcast(at: clock.now)
+        server.handleEvent(.started(sessionID: second.sessionID, readyAt: second.readyAt))
+        appendFrame(pngData, sessionID: second.sessionID, to: server, at: clock.now + 0.1)
+        appendFrame(pngData, sessionID: second.sessionID, to: server, at: clock.now + 0.2)
+        server.handleEvent(.control(sessionID: first.sessionID, text: "finished 2"))
+        server.handleEvent(.control(sessionID: nil, text: "finished 2"))
+        XCTAssertEqual(server.capturePhase, .recording)
+        XCTAssertFalse(server.isFinished)
+        XCTAssertEqual(server.recordingSessionToken, 0)
+
+        // Matching session 2 finished control finishes normally and bumps token.
+        server.handleEvent(.control(sessionID: second.sessionID, text: "finished 2"))
+        XCTAssertEqual(server.capturePhase, .finished)
+        XCTAssertTrue(server.isFinished)
+        XCTAssertEqual(server.recordingSessionToken, 1)
+        XCTAssertEqual(finishedCalls, 1)
+    }
+
+    func testFrameStoreResetClearsEntriesAndNextAppendStartsAtZero() {
+        let store = CaptureFrameStore()
+        defer { store.reset() }
+        let pngData = makeDummyPNGData()
+
+        let first = store.append(pngData, timestamp: 1.0)
+        let second = store.append(pngData, timestamp: 2.0)
+        XCTAssertEqual(first?.index, 0)
+        XCTAssertEqual(second?.index, 1)
+        XCTAssertEqual(store.count, 2)
+
+        store.reset()
+        XCTAssertEqual(store.count, 0)
+        XCTAssertNil(store.loadCGImage(at: 0))
+
+        let restarted = store.append(pngData, timestamp: 3.0)
+        XCTAssertEqual(restarted?.index, 0)
+        XCTAssertEqual(store.count, 1)
+        XCTAssertNotNil(store.loadCGImage(at: 0))
+    }
+
+    @MainActor
+    func testCaptureSessionLoaderSupersedesOldTokenAndDiscardResets() {
+        let store1 = CaptureFrameStore()
+        let store2 = CaptureFrameStore()
+        defer { store1.reset(); store2.reset() }
+        let colors: [UIColor] = [.systemRed, .systemGreen, .systemBlue]
+        for t in 0..<2 { XCTAssertNotNil(store1.append(makeDummyPNGData(color: colors[t]), timestamp: TimeInterval(t))) }
+        for t in 0..<3 { XCTAssertNotNil(store2.append(makeDummyPNGData(color: colors[t]), timestamp: TimeInterval(t))) }
+
+        let loader = CaptureSessionLoader()
+        defer { loader.discard() }
+        var token1Ready = 0
+        var token2Ready = 0
+        let exp = expectation(description: "token 2 prepared")
+
+        loader.prepare(store: store1, token: 1) { token1Ready += 1 }
+        loader.prepare(store: store2, token: 2) {
+            token2Ready += 1
+            exp.fulfill()
+        }
+        wait(for: [exp], timeout: 5.0)
+
+        XCTAssertEqual(token1Ready, 0)
+        XCTAssertEqual(token2Ready, 1)
+        XCTAssertFalse(loader.isProcessing)
+        XCTAssertEqual(loader.preparedModel?.images.count, 3)
+
+        // Calling again with the same prepared token returns cached model immediately.
+        loader.prepare(store: store2, token: 2) { token2Ready += 1 }
+        XCTAssertEqual(token2Ready, 2)
+
+        loader.discard()
+        XCTAssertNil(loader.preparedModel)
+        XCTAssertFalse(loader.isProcessing)
+    }
+
+    func testAudioKeepAlivePolicyCallsDoNotCrash() {
+        let keepAlive = AudioKeepAlive()
+        XCTAssertEqual(keepAlive.status, .stopped)
+        keepAlive.setAlwaysOn(true)
+        keepAlive.armForBroadcastLaunch()
+        keepAlive.setBroadcastActive(true)
+        keepAlive.setBroadcastActive(false)
+        keepAlive.setAlwaysOn(false)
+        keepAlive.stop()
+    }
+
     func testKeepAlivePolicyOnDemandAndAlwaysOnTransitions() {
         var policy = KeepAlivePolicy()
         XCTAssertFalse(policy.shouldRun(at: 0.0))
@@ -203,10 +320,18 @@ final class FrameBridgeAndKeepAliveTests: XCTestCase {
         suite.defaults.removePersistentDomain(forName: suite.name)
     }
 
-    private func makeDummyPNGData() -> Data {
+    @MainActor
+    private func appendFrame(
+        _ data: Data, sessionID: UInt64, to server: FrameBridgeServer, at timestamp: TimeInterval
+    ) {
+        let saved = server.frameStore.append(data, timestamp: timestamp)!
+        server.handleEvent(.frameStored(sessionID: sessionID, index: saved.index, thumbnail: saved.thumbnail))
+    }
+
+    private func makeDummyPNGData(color: UIColor = .systemBlue) -> Data {
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8))
         return renderer.pngData { ctx in
-            UIColor.systemBlue.setFill()
+            color.setFill()
             ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
         }
     }

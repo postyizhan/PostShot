@@ -37,8 +37,17 @@ struct CaptureView: View {
                 .navigationTitle("录制")
                 .toolbar { settingsToolbarItem }
                 .navigationDestination(isPresented: $showEditor) { editorDestination }
-                .navigationDestination(isPresented: $showDiagnostics) { RecordingDiagnosticsView() }
-                .sheet(isPresented: $showSettings) { SettingsView().environmentObject(settings) }
+                .navigationDestination(isPresented: $showDiagnostics) {
+                    RecordingDiagnosticsView()
+                        .environmentObject(server)
+                        .environmentObject(keepAlive)
+                }
+                .sheet(isPresented: $showSettings) {
+                    SettingsView()
+                        .environmentObject(settings)
+                        .environmentObject(server)
+                        .environmentObject(keepAlive)
+                }
                 .sheet(isPresented: $showPolicySheet) { CapturePolicySheet(server: server) }
                 .sheet(item: $previewItem) { item in
                     CaptureFramePreviewSheet(
@@ -169,16 +178,28 @@ struct CaptureView: View {
     }
 
     private func errorBanner(message: String) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let canContinue = server.frameCount >= CaptureStudioState.minimumStitchFrames
+        return VStack(alignment: .leading, spacing: 12) {
             Label(message, systemImage: "exclamationmark.triangle.fill")
                 .font(.subheadline)
                 .foregroundStyle(.primary)
                 .symbolRenderingMode(.multicolor)
-            HStack(spacing: 10) {
-                Button("查看诊断") { showDiagnostics = true }
-                    .buttonStyle(AppleSecondaryButtonStyle())
-                Button("重置") { server.reset() }
+            if canContinue {
+                Button("仍继续编辑（\(server.frameCount) 帧）") { openEditor() }
                     .buttonStyle(ApplePrimaryButtonStyle())
+                HStack(spacing: 10) {
+                    Button("查看诊断") { showDiagnostics = true }
+                        .buttonStyle(AppleSecondaryButtonStyle())
+                    Button("重置", action: discardRecording)
+                        .buttonStyle(AppleSecondaryButtonStyle())
+                }
+            } else {
+                HStack(spacing: 10) {
+                    Button("查看诊断") { showDiagnostics = true }
+                        .buttonStyle(AppleSecondaryButtonStyle())
+                    Button("重置", action: discardRecording)
+                        .buttonStyle(ApplePrimaryButtonStyle())
+                }
             }
         }
         .padding(16)

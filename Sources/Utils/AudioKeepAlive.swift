@@ -71,6 +71,7 @@ final class AudioKeepAlive: ObservableObject, @unchecked Sendable {
     private var isRunning = false
     private var policy = KeepAlivePolicy()
     private var armTimeoutWorkItem: DispatchWorkItem?
+    private var configChangeWorkItem: DispatchWorkItem?
     private var observers: [NSObjectProtocol] = []
 
     init() {
@@ -82,6 +83,7 @@ final class AudioKeepAlive: ObservableObject, @unchecked Sendable {
             NotificationCenter.default.removeObserver(token)
         }
         armTimeoutWorkItem?.cancel()
+        configChangeWorkItem?.cancel()
     }
 
     // MARK: - Public Policy & Playback API
@@ -175,20 +177,37 @@ final class AudioKeepAlive: ObservableObject, @unchecked Sendable {
     @discardableResult
     private func startOnQueue() -> Bool {
         if isHealthyRunningOnQueue() { return true }
+        var sessionActivated = false
         do {
             try configureSession(active: true)
+            sessionActivated = true
             try startEngineLoop()
             isRunning = true
             publishStatus(.running)
             return true
         } catch {
+            if sessionActivated {
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            }
             isRunning = false
             publishStatus(.failed(error.localizedDescription))
             return false
         }
     }
 
+    private func scheduleConfigRestartOnQueue() {
+        configChangeWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.configChangeWorkItem = nil
+            self?.restartEngineOnQueue()
+        }
+        configChangeWorkItem = item
+        audioQueue.asyncAfter(deadline: .now() + 0.15, execute: item)
+    }
+
     private func restartEngineOnQueue() {
+        configChangeWorkItem?.cancel()
+        configChangeWorkItem = nil
         let now = ProcessInfo.processInfo.systemUptime
         guard policy.shouldRun(at: now) else {
             stopOnQueue()
@@ -203,14 +222,18 @@ final class AudioKeepAlive: ObservableObject, @unchecked Sendable {
     private func playStartCueOnQueue() {
         let now = ProcessInfo.processInfo.systemUptime
         let keepLooping = policy.shouldRun(at: now)
+        let startedForCue = !isHealthyRunningOnQueue()
         guard startOnQueue(), let cue = cueBuffer else { return }
         if keepLooping, let silent = silentBuffer {
             player.scheduleBuffer(cue, at: nil, options: .interrupts, completionHandler: nil)
             player.scheduleBuffer(silent, at: nil, options: .loops, completionHandler: nil)
         } else {
-            player.scheduleBuffer(cue, at: nil, options: .interrupts) { [weak self] in
+            player.scheduleBuffer(
+                cue, at: nil, options: .interrupts, completionCallbackType: .dataPlayedBack
+            ) { [weak self] _ in
                 self?.audioQueue.async {
-                    guard let self, !self.policy.shouldRun(at: ProcessInfo.processInfo.systemUptime) else { return }
+                    guard let self, startedForCue,
+                          !self.policy.shouldRun(at: ProcessInfo.processInfo.systemUptime) else { return }
                     self.stopOnQueue()
                 }
             }
@@ -219,6 +242,8 @@ final class AudioKeepAlive: ObservableObject, @unchecked Sendable {
     }
 
     private func stopOnQueue() {
+        configChangeWorkItem?.cancel()
+        configChangeWorkItem = nil
         let hadActivity = isRunning || engine.isRunning || player.isPlaying
         if hadActivity {
             player.stop()
@@ -256,7 +281,7 @@ final class AudioKeepAlive: ObservableObject, @unchecked Sendable {
         observers.append(nc.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
         ) { [weak self] _ in
-            self?.audioQueue.async { [weak self] in self?.restartEngineOnQueue() }
+            self?.audioQueue.async { [weak self] in self?.scheduleConfigRestartOnQueue() }
         })
         for name in [UIApplication.willEnterForegroundNotification, UIApplication.didBecomeActiveNotification] {
             observers.append(nc.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
@@ -281,7 +306,8 @@ final class AudioKeepAlive: ObservableObject, @unchecked Sendable {
     }
 
     private func recoverIfNeededOnQueue() {
-        guard policy.shouldRun(at: ProcessInfo.processInfo.systemUptime), !engine.isRunning else { return }
+        guard policy.shouldRun(at: ProcessInfo.processInfo.systemUptime),
+              !isHealthyRunningOnQueue() else { return }
         restartEngineOnQueue()
     }
 
@@ -302,8 +328,10 @@ final class AudioKeepAlive: ObservableObject, @unchecked Sendable {
     }
 
     private func startEngineLoop() throws {
-        let format = engine.outputNode.inputFormat(forBus: 0)
-        guard let silent = makeSilentBuffer(format: format) else {
+        let mixer = engine.mainMixerNode
+        let format = mixer.outputFormat(forBus: 0)
+        guard format.channelCount > 0, format.sampleRate > 0,
+              let silent = makeSilentBuffer(format: format) else {
             throw KeepAliveError.invalidAudioFormat
         }
         silentBuffer = silent
@@ -312,7 +340,7 @@ final class AudioKeepAlive: ObservableObject, @unchecked Sendable {
             engine.attach(player)
         }
         engine.disconnectNodeOutput(player)
-        engine.connect(player, to: engine.outputNode, format: format)
+        engine.connect(player, to: mixer, format: format)
         try engine.start()
         player.scheduleBuffer(silent, at: nil, options: .loops, completionHandler: nil)
         player.play()
@@ -321,15 +349,14 @@ final class AudioKeepAlive: ObservableObject, @unchecked Sendable {
     private func makeSilentBuffer(format: AVAudioFormat) -> AVAudioPCMBuffer? {
         guard format.channelCount > 0, format.sampleRate > 0 else { return nil }
         let frameCount = max(1, AVAudioFrameCount(format.sampleRate * 0.5))
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount) else {
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount),
+              let floatData = buffer.floatChannelData else {
             return nil
         }
         buffer.frameLength = frameCount
-        if let floatData = buffer.floatChannelData {
-            let bytes = Int(frameCount) * MemoryLayout<Float>.size
-            for ch in 0..<Int(format.channelCount) {
-                memset(floatData[ch], 0, bytes)
-            }
+        let bytes = Int(frameCount) * MemoryLayout<Float>.size
+        for ch in 0..<Int(format.channelCount) {
+            memset(floatData[ch], 0, bytes)
         }
         return buffer
     }

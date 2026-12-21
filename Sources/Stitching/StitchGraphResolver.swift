@@ -43,9 +43,9 @@ enum StitchGraphResolver {
         }
     }
 
-    private struct Node { let rawImage: CGImage, image: CGImage, buffer: PixelBuffer?, poolIndex: Int?, sourceIndex: Int? }
-    private struct KeptNode { let node: Node; let overlap: Int }
-    private struct Context { let options: StitchEngine.Options; let canonicalSize: PixelSize }
+    struct Node { let rawImage: CGImage, image: CGImage, buffer: PixelBuffer?, poolIndex: Int?, sourceIndex: Int? }
+    struct KeptNode { let node: Node; let overlap: Int }
+    struct Context { let options: StitchEngine.Options; let canonicalSize: PixelSize }
     private enum LinkOutcome { case connected(items: [KeptNode], backfilled: Int), failed(OverlapResult) }
     private struct WalkState {
         var items: [KeptNode], skipped: [Int], backfilled: Int
@@ -156,9 +156,18 @@ enum StitchGraphResolver {
         nodes: [Node], maxSkip: Int, leadingMaxSkip: Int, ctx: Context
     ) -> Result<InitialStep, StitchEngine.StitchError> {
         let count = nodes.count
+        let buffers = nodes.map(\.buffer)
         var firstFailure: OverlapResult?
         let maxStart = min(leadingMaxSkip, count - 2)
         for start in 0...maxStart {
+            if start > maxSkip {
+                guard count - start >= 2,
+                      ScrollDirectionResolver.isLeadingNonScrollRun(
+                          buffers: buffers, upTo: start, config: ctx.options.detectorConfig
+                      ) else {
+                    break
+                }
+            }
             let maxTarget = min(count - 1, start + 1 + maxSkip)
             for target in (start + 1)...maxTarget {
                 let outcome = connect(from: nodes[start], to: nodes[target], ctx: ctx)
@@ -339,50 +348,7 @@ enum StitchGraphResolver {
         }
     }
 
-    private static func bridgePool(from top: Node, to bottom: Node, span: PoolSpan?, depth: Int, ctx: Context) -> (items: [KeptNode], backfilled: Int)? {
-        guard depth < 3, let span, span.count > 0,
-              let midNode = loadPoolNode(at: span.poolIndex(at: span.midOffset), ctx: ctx),
-              let left = connectOrBridge(from: top, to: midNode, span: span.leftHalf, depth: depth + 1, ctx: ctx),
-              let right = connectOrBridge(from: midNode, to: bottom, span: span.rightHalf, depth: depth + 1, ctx: ctx)
-        else { return nil }
-        return (left.items + right.items, left.backfilled + 1 + right.backfilled)
-    }
-
-    private static func connectOrBridge(from top: Node, to bottom: Node, span: PoolSpan?, depth: Int, ctx: Context) -> (items: [KeptNode], backfilled: Int)? {
-        let direct = matchPair(top, bottom, ctx.options.detectorConfig)
-        if direct.status == .matched { return ([KeptNode(node: bottom, overlap: direct.overlap)], 0) }
-        if direct.status == .duplicate { return ([], 0) }
-        return bridgePool(from: top, to: bottom, span: span, depth: depth, ctx: ctx)
-    }
-
-    private static func rescueLeadingPool(before firstValid: Node, afterPool: Int?, ctx: Context) -> (items: [KeptNode], backfilled: Int)? {
-        guard let pL = afterPool, let pR = firstValid.poolIndex, let span = PoolSpan.between(pL, pR) else { return nil }
-        for offset in span.offsets {
-            guard let node = loadPoolNode(at: span.poolIndex(at: offset), ctx: ctx),
-                  let linked = connectOrBridge(from: node, to: firstValid, span: span.suffix(after: offset), depth: 0, ctx: ctx) else { continue }
-            return ([KeptNode(node: node, overlap: 0)] + linked.items, linked.items.isEmpty ? 0 : (linked.backfilled + 1))
-        }
-        return nil
-    }
-
-    private static func rescueTrailingPool(after anchor: Node, beforePool: Int?, ctx: Context) -> (items: [KeptNode], backfilled: Int) {
-        guard let pL = anchor.poolIndex, let pR = beforePool, let span = PoolSpan.between(pL, pR) else { return ([], 0) }
-        for offset in span.offsets.reversed() {
-            guard let node = loadPoolNode(at: span.poolIndex(at: offset), ctx: ctx),
-                  let linked = connectOrBridge(from: anchor, to: node, span: span.prefix(upTo: offset), depth: 0, ctx: ctx) else { continue }
-            return (linked.items, linked.items.isEmpty ? 0 : (linked.backfilled + 1))
-        }
-        return ([], 0)
-    }
-
-    private static func loadPoolNode(at poolIndex: Int, ctx: Context) -> Node? {
-        guard let raw = ctx.options.backfill?.loadFrame(poolIndex),
-              let cropped = try? ImageNormalizer.crop(raw, topFraction: ctx.options.topCropFraction, bottomFraction: ctx.options.bottomCropFraction),
-              cropped.width == ctx.canonicalSize.width, cropped.height == ctx.canonicalSize.height else { return nil }
-        return Node(rawImage: raw, image: cropped, buffer: PixelBuffer.from(cropped), poolIndex: poolIndex, sourceIndex: nil)
-    }
-
-    private static func matchPair(_ top: Node, _ bottom: Node, _ config: OverlapDetector.Config) -> OverlapResult {
+    static func matchPair(_ top: Node, _ bottom: Node, _ config: OverlapDetector.Config) -> OverlapResult {
         if let topBuf = top.buffer, let bottomBuf = bottom.buffer {
             return OverlapDetector.detect(top: topBuf, bottom: bottomBuf, config: config)
         }

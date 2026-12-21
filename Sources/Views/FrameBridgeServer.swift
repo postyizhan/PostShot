@@ -57,9 +57,11 @@ final class FrameBridgeServer: ObservableObject {
 
     private let userDefaults: UserDefaults
     private let clock: @Sendable () -> TimeInterval
-    private let transport = FrameBridgeTransport()
+    private let transport: FrameBridgeTransport
     private var observers: [NSObjectProtocol] = []
     private var readyTimerTask: Task<Void, Never>?
+    private var eventContinuation: AsyncStream<FrameBridgeTransport.Event>.Continuation?
+    private var eventConsumerTask: Task<Void, Never>?
     private var activeSessionID: UInt64 = 0
 
     init(
@@ -72,6 +74,7 @@ final class FrameBridgeServer: ObservableObject {
         let delay = [0, 1, 2, 3, 5].contains(rawDelay) ? rawDelay : 0
         self.userDefaults = defaults
         self.clock = clock
+        self.transport = FrameBridgeTransport(clock: clock)
         self.waitForAppSwitch = waitSwitch
         self.extraDelaySeconds = delay
         let isFG = isHostForeground ?? (UIApplication.shared.applicationState != .background)
@@ -83,20 +86,22 @@ final class FrameBridgeServer: ObservableObject {
 
     deinit {
         readyTimerTask?.cancel()
+        eventContinuation?.finish()
+        eventConsumerTask?.cancel()
         for token in observers {
             NotificationCenter.default.removeObserver(token)
         }
     }
 
     func start() {
-        transport.start(store: frameStore, gateBox: gateBox) { [weak self] event in
-            Task { @MainActor in self?.handleEvent(event) }
-        }
+        let sink = makeEventSink()
+        transport.start(store: frameStore, gateBox: gateBox, onEvent: sink)
     }
 
     func stop() {
         readyTimerTask?.cancel()
         readyTimerTask = nil
+        stopEventStream()
         transport.stop()
     }
 
@@ -141,6 +146,10 @@ final class FrameBridgeServer: ObservableObject {
             scheduleReadyTimer(until: scheduled)
         } else {
             syncStatusFromGate()
+            if case .countingDown = capturePhase {} else {
+                readyTimerTask?.cancel()
+                readyTimerTask = nil
+            }
         }
     }
 
@@ -163,8 +172,10 @@ final class FrameBridgeServer: ObservableObject {
             let cutoff = now - CaptureStartGate.appSwitchSettleFloor
             let remaining = frameStore.trimTail(since: cutoff)
             prunePreviews(keepingCount: remaining)
-            transport.trimTail(store: frameStore, since: cutoff) { [weak self] finalRemaining in
-                Task { @MainActor in self?.prunePreviews(keepingCount: finalRemaining) }
+            let targetSession = activeSessionID
+            let sink = makeEventSink()
+            transport.trimTail(store: frameStore, sessionID: targetSession, since: cutoff) { sid, finalRemaining in
+                sink(.tailTrimmed(sessionID: sid, remaining: finalRemaining))
             }
         }
     }
@@ -216,9 +227,8 @@ final class FrameBridgeServer: ObservableObject {
         let now = clock()
         let snapshot = gateBox.pollReadyAndPhase(at: now)
         if snapshot.shouldPlayCue {
-            transport.flushStagedFrame(store: frameStore, gateBox: gateBox) { [weak self] event in
-                Task { @MainActor in self?.handleEvent(event) }
-            }
+            let sink = makeEventSink()
+            transport.flushStagedFrame(store: frameStore, gateBox: gateBox, onEvent: sink)
             onBroadcastReady?()
         }
         switch snapshot.phase {
@@ -243,7 +253,35 @@ final class FrameBridgeServer: ObservableObject {
         }
     }
 
-    // MARK: - Transport Events
+    // MARK: - Transport Event Stream
+
+    private func makeEventSink() -> @Sendable (FrameBridgeTransport.Event) -> Void {
+        let continuation = ensureEventStream()
+        return { event in continuation.yield(event) }
+    }
+
+    private func ensureEventStream() -> AsyncStream<FrameBridgeTransport.Event>.Continuation {
+        if let eventContinuation { return eventContinuation }
+        var capturedContinuation: AsyncStream<FrameBridgeTransport.Event>.Continuation!
+        let stream = AsyncStream<FrameBridgeTransport.Event> { continuation in
+            capturedContinuation = continuation
+        }
+        eventContinuation = capturedContinuation
+        eventConsumerTask = Task { @MainActor [weak self] in
+            for await event in stream {
+                guard !Task.isCancelled, let self else { break }
+                self.handleEvent(event)
+            }
+        }
+        return capturedContinuation
+    }
+
+    private func stopEventStream() {
+        eventContinuation?.finish()
+        eventContinuation = nil
+        eventConsumerTask?.cancel()
+        eventConsumerTask = nil
+    }
 
     private func adoptSession(_ sessionID: UInt64) {
         guard activeSessionID != sessionID else { return }
@@ -278,8 +316,11 @@ final class FrameBridgeServer: ObservableObject {
             adoptSession(sessionID)
             previews.append(CapturedPreview(poolIndex: index, thumbnail: thumbnail))
             syncStatusFromGate()
-        case .control(let raw):
-            handleControl(raw)
+        case .control(let sessionID, let raw):
+            handleControl(raw, sessionID: sessionID)
+        case .tailTrimmed(let sessionID, let finalRemaining):
+            guard activeSessionID == sessionID, frameStore.count == finalRemaining else { return }
+            prunePreviews(keepingCount: finalRemaining)
         case .unexpectedDisconnect(let sessionID, let reason):
             handleUnexpectedDisconnect(sessionID: sessionID, reason: reason)
         }
@@ -297,8 +338,9 @@ final class FrameBridgeServer: ObservableObject {
         onBroadcastActivityChanged?(false)
     }
 
-    private func handleControl(_ raw: String) {
+    private func handleControl(_ raw: String, sessionID: UInt64?) {
         if raw.hasPrefix("finished") {
+            guard let sid = sessionID, sid == activeSessionID else { return }
             readyTimerTask?.cancel()
             readyTimerTask = nil
             setPhase(.finished)
@@ -308,6 +350,7 @@ final class FrameBridgeServer: ObservableObject {
             onBroadcastActivityChanged?(false)
             onBroadcastFinished?()
         } else {
+            guard sessionID == nil || sessionID == activeSessionID else { return }
             lastControl = raw.isEmpty ? "(空)" : raw
         }
     }

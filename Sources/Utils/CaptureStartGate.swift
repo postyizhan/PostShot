@@ -153,6 +153,12 @@ final class CaptureStartGateBox: @unchecked Sendable {
         return gate.isBroadcastActive
     }
 
+    var currentSessionID: UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return sessionID
+    }
+
     func updateSettings(
         waitForAppSwitch: Bool, extraDelaySeconds: Int, at now: TimeInterval
     ) -> TimeInterval? {

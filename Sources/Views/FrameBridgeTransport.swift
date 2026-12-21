@@ -12,7 +12,8 @@ final class FrameBridgeTransport: @unchecked Sendable {
         case connected
         case started(sessionID: UInt64, readyAt: TimeInterval?)
         case frameStored(sessionID: UInt64, index: Int, thumbnail: UIImage)
-        case control(String)
+        case control(sessionID: UInt64?, text: String)
+        case tailTrimmed(sessionID: UInt64, remaining: Int)
         case unexpectedDisconnect(sessionID: UInt64, reason: String)
     }
 
@@ -24,12 +25,22 @@ final class FrameBridgeTransport: @unchecked Sendable {
     }
 
     private let queue = DispatchQueue(label: "com.postshot.bridge.server", qos: .userInitiated)
+    private let clock: @Sendable () -> TimeInterval
     private var listener: NWListener?
     private var sessions: [ObjectIdentifier: SessionEntry] = [:]
     private var isListeningRequested = false
     private var store: CaptureFrameStore?
     private var gateBox: CaptureStartGateBox?
     private var onEvent: (@Sendable (Event) -> Void)?
+
+    init(clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.clock = clock
+    }
+
+    deinit {
+        listener?.cancel()
+        sessions.values.forEach { $0.conn.cancel() }
+    }
 
     func start(
         store: CaptureFrameStore,
@@ -54,8 +65,7 @@ final class FrameBridgeTransport: @unchecked Sendable {
     }
 
     func stop() {
-        queue.async { [weak self] in
-            guard let self else { return }
+        queue.async {
             self.isListeningRequested = false
             self.listener?.cancel()
             self.listener = nil
@@ -71,8 +81,9 @@ final class FrameBridgeTransport: @unchecked Sendable {
         gateBox: CaptureStartGateBox,
         onEvent: @escaping @Sendable (Event) -> Void
     ) {
+        let clock = self.clock
         queue.async {
-            let now = ProcessInfo.processInfo.systemUptime
+            let now = clock()
             guard let drained = gateBox.drainStagedFrameIfOpen(at: now),
                   let saved = store.append(drained.payload, timestamp: now) else { return }
             onEvent(.frameStored(sessionID: drained.sessionID, index: saved.index, thumbnail: saved.thumbnail))
@@ -81,12 +92,13 @@ final class FrameBridgeTransport: @unchecked Sendable {
 
     func trimTail(
         store: CaptureFrameStore,
+        sessionID: UInt64,
         since cutoffTime: TimeInterval,
-        completion: @escaping @Sendable (Int) -> Void
+        completion: @escaping @Sendable (UInt64, Int) -> Void
     ) {
         queue.async {
             let remaining = store.trimTail(since: cutoffTime)
-            completion(remaining)
+            completion(sessionID, remaining)
         }
     }
 
@@ -106,6 +118,8 @@ final class FrameBridgeTransport: @unchecked Sendable {
                 switch state {
                 case .ready:
                     onEvent(.state("监听中 (127.0.0.1:\(FrameBridge.port))"))
+                case .waiting(let err):
+                    onEvent(.state("等待网络就绪：\(err.localizedDescription)"))
                 case .failed(let err):
                     self.listener = nil
                     newListener.cancel()
@@ -165,9 +179,10 @@ final class FrameBridgeTransport: @unchecked Sendable {
                         self.route(msg, from: id, store: store, gateBox: gateBox, onEvent: onEvent)
                     }
                 } catch {
+                    let wasActiveSession = (entry.activeSessionID != nil)
                     entry.decoder.reset()
                     self.cleanupConnection(id: id, reason: "协议解码错误")
-                    if self.gateBox?.isBroadcastActive == false {
+                    if !wasActiveSession {
                         onEvent(.error(diagnostic: "协议解码错误，连接已重置", message: "数据传输异常，请重试"))
                     }
                     return
@@ -192,7 +207,8 @@ final class FrameBridgeTransport: @unchecked Sendable {
     ) {
         switch msg.type {
         case .frame:
-            let now = ProcessInfo.processInfo.systemUptime
+            guard let sid = sessions[id]?.activeSessionID, sid == gateBox.currentSessionID else { return }
+            let now = clock()
             if let accepted = gateBox.receiveFrame(msg.payload, at: now) {
                 for payload in accepted.payloads {
                     if let saved = store.append(payload, timestamp: now) {
@@ -204,16 +220,21 @@ final class FrameBridgeTransport: @unchecked Sendable {
             let text = String(data: msg.payload, encoding: .utf8) ?? ""
             if text == "started" {
                 store.reset()
-                let started = gateBox.startBroadcast(at: ProcessInfo.processInfo.systemUptime)
+                let started = gateBox.startBroadcast(at: clock())
                 sessions[id]?.activeSessionID = started.sessionID
                 sessions[id]?.didFinishNormally = false
                 onEvent(.started(sessionID: started.sessionID, readyAt: started.readyAt))
             } else {
+                let sid = sessions[id]?.activeSessionID
                 if text.hasPrefix("finished") {
                     sessions[id]?.didFinishNormally = true
-                    gateBox.finishBroadcast()
+                    if let sid {
+                        _ = gateBox.finishBroadcast(matchingSessionID: sid)
+                    } else {
+                        gateBox.finishBroadcast()
+                    }
                 }
-                onEvent(.control(text))
+                onEvent(.control(sessionID: sid, text: text))
             }
         }
     }

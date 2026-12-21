@@ -10,9 +10,8 @@ struct CaptureFrameStrip: View {
     let onTap: (Int) -> Void
 
     private var visible: [(offset: Int, element: FrameBridgeServer.CapturedPreview)] {
-        let all = Array(previews.enumerated()).map { (offset: $0.offset, element: $0.element) }
-        guard let liveWindow else { return all }
-        return Array(all.suffix(liveWindow))
+        let start = liveWindow.map { max(0, previews.count - max(0, $0)) } ?? 0
+        return (start..<previews.count).map { (offset: $0, element: previews[$0]) }
     }
 
     var body: some View {

@@ -18,6 +18,8 @@ struct ContentView: View {
     @State private var photoStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
 
     @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var bridgeServer: FrameBridgeServer
+    @EnvironmentObject private var keepAlive: AudioKeepAlive
     @Environment(\.scenePhase) private var scenePhase
 
     private let gridColumns = [
@@ -57,14 +59,17 @@ struct ContentView: View {
                     }
                 }
                 .navigationDestination(isPresented: $showManualEditor) {
-                    StitchEditorView(model: model, allowReselectPicker: true) {
+                    StitchEditorView(model: model, allowReselectPicker: true, onClose: {
                         showManualEditor = false
-                    }
+                    })
                     .environmentObject(settings)
                 }
                 .navigationDestination(isPresented: $showAutoEditor) { autoEditorDestination }
                 .sheet(isPresented: $showSettings) {
-                    SettingsView().environmentObject(settings)
+                    SettingsView()
+                        .environmentObject(settings)
+                        .environmentObject(bridgeServer)
+                        .environmentObject(keepAlive)
                 }
                 .overlay {
                     if autoModel.isPreparingSession { preparingOverlay }
@@ -106,9 +111,9 @@ struct ContentView: View {
     @ViewBuilder
     private var autoEditorDestination: some View {
         if let prepared = preparedAutoModel {
-            StitchEditorView(model: prepared, allowReselectPicker: false) {
+            StitchEditorView(model: prepared, allowReselectPicker: false, onClose: {
                 showAutoEditor = false
-            }
+            })
             .environmentObject(settings)
         }
     }

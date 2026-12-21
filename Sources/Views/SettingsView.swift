@@ -7,6 +7,7 @@ import UIKit
 struct SettingsView: View {
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var bridgeServer: FrameBridgeServer
+    @EnvironmentObject private var keepAlive: AudioKeepAlive
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
@@ -123,6 +124,7 @@ struct SettingsView: View {
         Section {
             Toggle("切出本软件后才开录", isOn: $bridgeServer.waitForAppSwitch)
                 .tint(DesignTokens.toggleTint)
+                .disabled(bridgeServer.isBroadcastActive)
 
             Picker("开录延迟", selection: $bridgeServer.extraDelaySeconds) {
                 ForEach(Self.delayOptions, id: \.self) { sec in
@@ -130,6 +132,7 @@ struct SettingsView: View {
                 }
             }
             .tint(.secondary)
+            .disabled(bridgeServer.isBroadcastActive)
 
             Toggle("允许控制中心后台起录", isOn: $settings.backgroundKeepAliveEnabled)
                 .tint(DesignTokens.toggleTint)
@@ -198,6 +201,8 @@ struct SettingsView: View {
 
             NavigationLink("录制连接诊断") {
                 RecordingDiagnosticsView()
+                    .environmentObject(bridgeServer)
+                    .environmentObject(keepAlive)
             }
 
             LabeledContent("版本") {
