@@ -1,8 +1,8 @@
-# PostShot 驿站截图
+# PostShot
 
 > Free & open-source long-screenshot stitcher for iOS — no ads, no watermark.
 
-**PostShot 驿站截图** 是一款开源、免费、无广告、无水印的 iOS 长截图 App，支持 **系统录屏滚动自动抽帧拼接**、**最近连续截图自动发现** 与 **相册手动多选拼接** 三种工作流。核心采用原生 `Accelerate`（vDSP）水平边缘 **NCC（归一化互相关）** 算法，**零第三方依赖，不使用 OpenCV**。
+**PostShot** 是一款开源、免费、无广告、无水印的 iOS 长截图 App，支持 **系统录屏滚动自动抽帧拼接**、**最近连续截图自动发现** 与 **相册手动多选拼接** 三种工作流。核心采用原生 `Accelerate`（vDSP）水平边缘 **NCC（归一化互相关）** 算法，**零第三方依赖，不使用 OpenCV**。
 
 整个项目在无本地 Mac 环境下也能维护：工程文件由 [XcodeGen](https://github.com/yonaskolb/XcodeGen) 从 `project.yml` 生成，云端 GitHub Actions 负责编译与单测，设备端可通过 SideStore 自签安装。
 

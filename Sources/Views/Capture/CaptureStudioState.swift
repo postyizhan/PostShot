@@ -111,7 +111,7 @@ extension CaptureStudioState {
 
     static func stepSubtitle(index: Int, status: CaptureStepStatus) -> String {
         switch index {
-        case 0: return "点按上方按钮，选择「驿站截图」后开始直播"
+        case 0: return "点按上方按钮，选择「PostShot」后开始直播"
         case 1: return status == .attention ? "已暂停，切回目标 App 继续滚动" : "单向慢慢滑动，不要来回拉"
         default: return "推荐点顶部红色状态栏直接停止，或回来点按按钮自动进编辑"
         }

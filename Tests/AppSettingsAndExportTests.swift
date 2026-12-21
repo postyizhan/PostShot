@@ -195,13 +195,13 @@ final class AppSettingsAndExportTests: XCTestCase {
         let settings = AppSettings(defaults: ud)
         settings.defaultExportFormat = .heic
         settings.exportQuality = 0.75
-        settings.targetAlbumName = "驿站截图"
+        settings.targetAlbumName = "PostShot"
 
         var draft = ExportDraftOptions(settings: settings)
         XCTAssertEqual(draft.format, .heic)
         XCTAssertEqual(draft.quality, 0.75, accuracy: 0.0001)
-        XCTAssertEqual(draft.albumName, "驿站截图")
-        XCTAssertEqual(draft.albumDisplayName, "驿站截图")
+        XCTAssertEqual(draft.albumName, "PostShot")
+        XCTAssertEqual(draft.albumDisplayName, "PostShot")
 
         draft.format = .jpeg
         draft.quality = 0.55
@@ -209,11 +209,11 @@ final class AppSettingsAndExportTests: XCTestCase {
 
         XCTAssertEqual(settings.defaultExportFormat, .heic)
         XCTAssertEqual(settings.exportQuality, 0.75, accuracy: 0.0001)
-        XCTAssertEqual(settings.targetAlbumName, "驿站截图")
+        XCTAssertEqual(settings.targetAlbumName, "PostShot")
 
         draft.albumName = ""
         XCTAssertEqual(draft.albumDisplayName, "所有照片")
-        XCTAssertEqual(settings.targetAlbumName, "驿站截图")
+        XCTAssertEqual(settings.targetAlbumName, "PostShot")
     }
 
     @MainActor
@@ -242,26 +242,26 @@ final class AppSettingsAndExportTests: XCTestCase {
         XCTAssertNil(PhotoSaver.normalizedAlbumName(nil))
         XCTAssertNil(PhotoSaver.normalizedAlbumName(""))
         XCTAssertNil(PhotoSaver.normalizedAlbumName("   \n\t "))
-        XCTAssertEqual(PhotoSaver.normalizedAlbumName("  驿站截图  "), "驿站截图")
+        XCTAssertEqual(PhotoSaver.normalizedAlbumName("  PostShot  "), "PostShot")
 
         XCTAssertEqual(PhotoSaver.SaveOutcome.savedToLibrary.toastMessage(), "已保存到相册")
         XCTAssertEqual(
-            PhotoSaver.SaveOutcome.savedToAlbum("驿站截图").toastMessage(cleanedCache: true),
-            "已保存到「驿站截图」，已清理录屏缓存"
+            PhotoSaver.SaveOutcome.savedToAlbum("PostShot").toastMessage(cleanedCache: true),
+            "已保存到「PostShot」，已清理录屏缓存"
         )
         XCTAssertEqual(
             PhotoSaver.SaveOutcome.savedToLibraryFallback(
-                targetAlbum: "驿站截图",
+                targetAlbum: "PostShot",
                 reason: .readWritePermissionUnavailable
             ).toastMessage(prefix: "已分享并保存"),
-            "已分享并保存到所有照片（无相册管理权限，未归入「驿站截图」）"
+            "已分享并保存到所有照片（无相册管理权限，未归入「PostShot」）"
         )
         XCTAssertEqual(
             PhotoSaver.SaveOutcome.savedToLibraryFallback(
-                targetAlbum: "驿站截图",
+                targetAlbum: "PostShot",
                 reason: .albumOperationFailed
             ).toastMessage(cleanedCache: true),
-            "已保存到所有照片（归入「驿站截图」失败），已清理录屏缓存"
+            "已保存到所有照片（归入「PostShot」失败），已清理录屏缓存"
         )
     }
 

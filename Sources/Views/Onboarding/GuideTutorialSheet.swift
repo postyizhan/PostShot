@@ -257,7 +257,7 @@ private struct TutorialPage {
             badgeIcon: "1.circle",
             previewTag: "ReplayKit 屏幕录制扩展",
             title: "启动滚动录屏",
-            body: "在「录制」标签页点按大号录制按钮，在系统面板中选择「驿站截图」并开始直播，然后切到目标应用。"
+            body: "在「录制」标签页点按大号录制按钮，在系统面板中选择「PostShot」并开始直播，然后切到目标应用。"
         ),
         TutorialPage(
             icon: "hand.draw",
@@ -271,7 +271,7 @@ private struct TutorialPage {
             badgeIcon: "3.circle",
             previewTag: "本地回环传输 · 隐私不离机",
             title: "停录自动进入编辑",
-            body: "点状态栏红色指示停止录屏并回到驿站截图，App 会就地整理关键帧并直接进入长图预览与编辑。"
+            body: "点状态栏红色指示停止录屏并回到 PostShot，App 会就地整理关键帧并直接进入长图预览与编辑。"
         ),
     ]
 }
