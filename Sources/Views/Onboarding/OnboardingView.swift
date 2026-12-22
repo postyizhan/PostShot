@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import SwiftUI
 
-/// Zero-friction single-screen welcome sheet presented on first launch or from Settings.
+/// Actionable welcome sheet shown on first launch and from Settings → 「重新查看欢迎介绍」.
+/// Demonstrates the actual Before → After output and exact steps for both tabs.
 struct OnboardingView: View {
     var onComplete: ((Int?) -> Void)? = nil
 
@@ -12,13 +13,14 @@ struct OnboardingView: View {
         VStack(spacing: 0) {
             topBar
             ScrollView(showsIndicators: false) {
-                VStack(spacing: 24) {
+                VStack(spacing: 20) {
                     heroHeader
-                    highlightsSection
+                    workflowsSection
+                    privacyCaption
                 }
-                .padding(.horizontal, 24)
-                .padding(.top, 8)
-                .padding(.bottom, 24)
+                .padding(.horizontal, 20)
+                .padding(.top, 4)
+                .padding(.bottom, 20)
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -31,7 +33,7 @@ struct OnboardingView: View {
     private var topBar: some View {
         HStack {
             Spacer()
-            Button("关闭", action: completeOnboarding)
+            Button("关闭") { completeOnboarding(preferredTab: nil) }
                 .font(.body.weight(.medium))
                 .foregroundStyle(.secondary)
                 .buttonStyle(AppleTactileButtonStyle())
@@ -43,15 +45,15 @@ struct OnboardingView: View {
     }
 
     private var heroHeader: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: 14) {
             OnboardingIllustrationView()
 
-            VStack(spacing: 8) {
+            VStack(spacing: 6) {
                 Text("PostShot")
                     .font(.largeTitle.weight(.bold))
                     .foregroundStyle(.primary)
 
-                Text("开源免费的长截图拼接工具 · 全部处理本地完成")
+                Text("两步把多张截屏或滚动录屏，拼成一张无缝长图")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -60,72 +62,107 @@ struct OnboardingView: View {
         }
     }
 
-    private var highlightsSection: some View {
-        VStack(spacing: 10) {
-            OnboardingIconCard(
-                icon: "sparkles.rectangle.stack",
+    private var workflowsSection: some View {
+        VStack(spacing: 12) {
+            OnboardingWorkflowCard(
+                icon: "photo.on.rectangle.angled",
                 tint: DesignTokens.ink,
-                title: "自动聚合连续截图",
-                subtitle: "按时间与画面自动分组，点击即可拼成长图"
+                title: "「拼图」标签页 · 相册直接拼",
+                subtitle: "自动聚合最近连续截图，点卡片即拼；也可点右上角「+」手动多选。",
+                steps: ["1 选图/点组", "2 自动裁边拼接", "3 原图直出"]
             )
-            OnboardingIconCard(
+            OnboardingWorkflowCard(
                 icon: "record.circle",
                 tint: .red,
-                title: "跨应用滚动录屏",
-                subtitle: "长内容边滑边录，停录后自动进入编辑"
-            )
-            OnboardingIconCard(
-                icon: "lock.shield",
-                tint: DesignTokens.ink,
-                title: "本地离线零上传",
-                subtitle: "零第三方依赖，裁剪、标注与打码都在本机完成"
+                title: "「录制」标签页 · 超长页边滑边录",
+                subtitle: "点快门选 PostShot 开录，切到目标 App 单向慢滑，点顶部红条停录。",
+                steps: ["1 点快门开录", "2 切出慢滑", "3 点红条进编辑"]
             )
         }
     }
 
-    private var footer: some View {
-        Button("开始使用", action: completeOnboarding)
-            .buttonStyle(ApplePrimaryButtonStyle())
-            .padding(.horizontal, 24)
-            .padding(.top, 8)
-            .padding(.bottom, 20)
-            .background(Color(.systemGroupedBackground))
+    private var privacyCaption: some View {
+        Label("全程本地离线处理 · 开源免费 · 无广告无水印", systemImage: "lock.shield")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .padding(.top, 2)
     }
 
-    private func completeOnboarding() {
+    private var footer: some View {
+        VStack(spacing: 10) {
+            Button(settings.hasCompletedOnboarding ? "知道了" : "开始使用") {
+                completeOnboarding(preferredTab: nil)
+            }
+            .buttonStyle(ApplePrimaryButtonStyle())
+
+            if onComplete != nil {
+                Button("先去试试滚动录屏") {
+                    completeOnboarding(preferredTab: 1)
+                }
+                .buttonStyle(AppleGhostButtonStyle())
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .padding(.bottom, 16)
+        .background(Color(.systemGroupedBackground))
+    }
+
+    private func completeOnboarding(preferredTab: Int?) {
         settings.hasCompletedOnboarding = true
-        onComplete?(nil)
+        onComplete?(preferredTab)
         dismiss()
     }
 }
 
-private struct OnboardingIconCard: View {
+private struct OnboardingWorkflowCard: View {
     let icon: String
     let tint: Color
     let title: String
     let subtitle: String
+    let steps: [String]
 
     var body: some View {
-        HStack(spacing: 14) {
-            Image(systemName: icon)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(tint)
-                .frame(width: 42, height: 42)
-                .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 40, height: 40)
+                    .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
 
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
             }
 
-            Spacer(minLength: 0)
+            HStack(spacing: 6) {
+                ForEach(Array(steps.enumerated()), id: \.offset) { idx, label in
+                    Text(label)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color(.tertiarySystemGroupedBackground), in: Capsule())
+                        .lineLimit(1)
+                    if idx < steps.count - 1 {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
         }
         .padding(14)
         .appleCard(cornerRadius: 16)

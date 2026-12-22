@@ -86,24 +86,32 @@ struct GuideTutorialSheet: View {
     }
 
     private var bottomControls: some View {
-        VStack(spacing: 8) {
+        HStack(spacing: 12) {
+            if page > 0 {
+                Button("上一步", action: handlePreviousTap)
+                    .buttonStyle(AppleSecondaryButtonStyle())
+                    .frame(width: 104)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+
             Button(action: handlePrimaryTap) {
                 Text(page < pages.count - 1 ? "下一步" : "完成")
+                    .lineLimit(1)
             }
             .buttonStyle(ApplePrimaryButtonStyle())
-
-            if page > 0 {
-                Button("上一步") {
-                    withAnimation(AppleMotion.animation(AppleMotion.snappy, reduceMotion: reduceMotion)) {
-                        page -= 1
-                    }
-                }
-                .buttonStyle(AppleGhostButtonStyle())
-            }
         }
+        .frame(height: 54)
+        .animation(AppleMotion.animation(AppleMotion.smooth, reduceMotion: reduceMotion), value: page > 0)
         .padding(.horizontal, 24)
         .padding(.top, 8)
         .padding(.bottom, 16)
+    }
+
+    private func handlePreviousTap() {
+        guard page > 0 else { return }
+        withAnimation(AppleMotion.animation(AppleMotion.snappy, reduceMotion: reduceMotion)) {
+            page -= 1
+        }
     }
 
     private func handlePrimaryTap() {
@@ -141,37 +149,20 @@ private struct TutorialPageSlide: View {
     }
 
     private var visualCard: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 14) {
             HStack {
                 Text("第 \(stepIndex + 1) / \(totalSteps) 步")
                     .capsuleLabelStyle(tint: accent)
                 Spacer()
-                Image(systemName: page.badgeIcon)
-                    .font(.subheadline.weight(.semibold))
+                Text(page.previewTag)
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
 
-            ZStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(accent.opacity(0.08))
-                    .frame(height: 148)
-
-                VStack(spacing: 12) {
-                    Image(systemName: page.icon)
-                        .font(.system(size: 46, weight: .medium))
-                        .foregroundStyle(accent)
-                        .symbolRenderingMode(.hierarchical)
-
-                    Text(page.previewTag)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                        .background(Color(.tertiarySystemGroupedBackground), in: Capsule())
-                }
-            }
+            GuideTutorialVisual(kind: page.visual, accent: accent)
         }
-        .padding(20)
+        .padding(18)
         .appleCard()
     }
 
@@ -196,8 +187,7 @@ private struct TutorialPageSlide: View {
 // MARK: - Page Data
 
 private struct TutorialPage {
-    let icon: String
-    let badgeIcon: String
+    let visual: TutorialVisualKind
     let previewTag: String
     let title: String
     let body: String
@@ -212,66 +202,58 @@ private struct TutorialPage {
 
     private static let manualPages: [TutorialPage] = [
         TutorialPage(
-            icon: "photo.on.rectangle.angled",
-            badgeIcon: "1.circle",
-            previewTag: "支持单次最多选取 20 张截图",
-            title: "选取连续截图",
-            body: "点击右上角「+」或空白页的「从相册选图」，从系统相册中挑出同一页面截取的多张截图。"
+            visual: .manualPick,
+            previewTag: "最多选取 20 张截图",
+            title: "点右上角「+」选图",
+            body: "在「拼图」页点右上角「+」或「从相册选图」，一次勾选同一页面的多张连续截图。"
         ),
         TutorialPage(
-            icon: "arrow.left.arrow.right.square",
-            badgeIcon: "2.circle",
-            previewTag: "长按拖拽调序 · 替换或删减帧",
-            title: "管理顺序与分段",
-            body: "在预览右上角「…」打开「管理原图」，或在「编辑 → 裁剪 → 分段」中长按拖拽调整顺序、替换或删除异常帧。"
+            visual: .manualSegments,
+            previewTag: "编辑 → 裁剪 → 分段",
+            title: "拖拽调序或删减分段",
+            body: "在预览右上角「…」打开「管理原图」，或进入「编辑 → 裁剪 → 分段」拖拽调整顺序、替换或删除异常帧。"
         ),
         TutorialPage(
-            icon: "slider.horizontal.3",
-            badgeIcon: "3.circle",
-            previewTag: "裁剪 · 打码 · 美化 · 导出",
-            title: "裁剪、标注与导出",
-            body: "可在编辑器内自由裁切首尾、涂抹或自动打码隐私信息、添加圆角阴影美化，并一键拷贝或导出。"
+            visual: .manualEditExport,
+            previewTag: "裁剪 | 标注 | 美化",
+            title: "编辑美化后保存或拷贝",
+            body: "在底栏「裁剪 | 标注 | 美化」中调整范围与打码；美化默认开启，可点「原图」一键还原。最后点「导出 → 保存到相册」或「拷贝」。"
         ),
     ]
 
     private static let autoPages: [TutorialPage] = [
         TutorialPage(
-            icon: "sparkles.rectangle.stack",
-            badgeIcon: "1.circle",
-            previewTag: "按拍摄时间与比例自动分组",
-            title: "自动发现连续截图",
-            body: "打开「拼图」标签页后，系统会扫描最近截图并将同一次连续滚动操作自动聚合成群组。"
+            visual: .autoDiscover,
+            previewTag: "拼图页自动聚合",
+            title: "打开「拼图」查看分组",
+            body: "系统会自动扫描相册中最近的连续截图，按时间与画面比例聚合成双列卡片并标出张数。"
         ),
         TutorialPage(
-            icon: "arrow.triangle.branch",
-            badgeIcon: "2.circle",
-            previewTag: "自动剔除重复与离群帧",
-            title: "还原滚动顺序直接拼",
-            body: "点击任一截图组，自动恢复正确顺序并过滤不衔接画面，直接进入长图预览与编辑。"
+            visual: .autoRestoreOrder,
+            previewTag: "自动纠序并剔除重复帧",
+            title: "点卡片直接进入预览",
+            body: "点击任一截图组，PostShot 会自动恢复滚动顺序、跳过重复或离群画面，直接打开长图预览与编辑。"
         ),
     ]
 
     private static let recordPages: [TutorialPage] = [
         TutorialPage(
-            icon: "record.circle",
-            badgeIcon: "1.circle",
-            previewTag: "ReplayKit 屏幕录制扩展",
-            title: "启动滚动录屏",
-            body: "在「录制」标签页点按大号录制按钮，在系统面板中选择「PostShot」并开始直播，然后切到目标应用。"
+            visual: .recordStart,
+            previewTag: "PostShot 系统录屏面板",
+            title: "点录制按钮开始广播",
+            body: "切到「录制」标签页点击中央快门圆环，在系统屏幕广播面板选中「PostShot」并点「开始直播」，再切回目标应用。"
         ),
         TutorialPage(
-            icon: "hand.draw",
-            badgeIcon: "2.circle",
-            previewTag: "单向匀速向下或向上滑动均可",
-            title: "单向匀速滑动采集",
-            body: "听到提示音后单向匀速向下或向上滚动页面，避免反复回拉；扩展会实时抽帧传回本机。"
+            visual: .recordScroll,
+            previewTag: "实时抽帧 · 无需手动截图",
+            title: "单向匀速滑动页面",
+            body: "开始后沿同一方向匀速向下或向上滚动，避免反复回拉；扩展会实时抽帧并统计已捕获帧数。"
         ),
         TutorialPage(
-            icon: "checkmark.rectangle.stack",
-            badgeIcon: "3.circle",
-            previewTag: "本地回环传输 · 隐私不离机",
-            title: "停录自动进入编辑",
-            body: "点状态栏红色指示停止录屏并回到 PostShot，App 会就地整理关键帧并直接进入长图预览与编辑。"
+            visual: .recordStopToEditor,
+            previewTag: "本地回环传输 · 零上传",
+            title: "点红色状态栏直接停止",
+            body: "滑到末尾后直接点击屏幕顶部红色状态栏停止录屏，回到 PostShot 即自动整理长图并进入预览与编辑。"
         ),
     ]
 }

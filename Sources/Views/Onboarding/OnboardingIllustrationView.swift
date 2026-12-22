@@ -1,186 +1,158 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import SwiftUI
 
-/// Perspective-stacked 3-card screenshot illustration for the welcome step.
-/// Renders adaptive light/dark cards joined by glowing blue vertical stitch seams.
+/// Concrete Before → After mini schematic showing two overlapping screenshots being aligned
+/// and merged into one clean, status-bar-free long screenshot.
 struct OnboardingIllustrationView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
     @State private var appeared = false
 
     var body: some View {
-        ZStack {
-            ambientGlow
-            VStack(spacing: 6) {
-                topHeaderCard
-                    .offset(y: appeared ? 0 : -14)
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                overlappingSources
+                    .offset(x: appeared ? 0 : -8)
                     .opacity(appeared ? 1 : 0)
 
-                StitchSeamConnector(active: appeared)
+                Image(systemName: "arrow.right")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .opacity(appeared ? 1 : 0)
 
-                middleMediaCard
+                stitchedOutput
                     .scaleEffect(appeared ? 1 : 0.94)
                     .opacity(appeared ? 1 : 0)
-
-                StitchSeamConnector(active: appeared)
-
-                bottomSummaryCard
-                    .offset(y: appeared ? 0 : 14)
-                    .opacity(appeared ? 1 : 0)
             }
-            .rotation3DEffect(
-                .degrees(appeared ? 6 : 12),
-                axis: (x: 1, y: 0, z: 0),
-                perspective: 0.45
-            )
-            .shadow(color: shadowColor, radius: 22, y: 12)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity)
+            .appleCard(cornerRadius: 20)
         }
-        .padding(.vertical, 8)
         .accessibilityHidden(true)
         .onAppear(perform: triggerAppear)
     }
 
-    // MARK: - Subviews
+    private var overlappingSources: some View {
+        VStack(spacing: 4) {
+            ZStack(alignment: .topLeading) {
+                miniScreenCard(label: "图 1", topAccent: .orange, rows: [0.76, 0.54], highlightBottom: true)
+                    .frame(width: 96, height: 84)
 
-    private var ambientGlow: some View {
-        Ellipse()
-            .fill(DesignTokens.ink.opacity(colorScheme == .dark ? 0.12 : 0.06))
-            .frame(width: 240, height: 180)
-            .blur(radius: 36)
-    }
-
-    private var topHeaderCard: some View {
-        IllustrationCardShell {
-            HStack(spacing: 10) {
-                Circle()
-                    .fill(DesignTokens.ink.opacity(0.10))
-                    .frame(width: 30, height: 30)
-                    .overlay(
-                        Circle()
-                            .strokeBorder(DesignTokens.ink.opacity(0.22), lineWidth: 1)
-                    )
-                VStack(alignment: .leading, spacing: 6) {
-                    SkeletonLine(widthFactor: 0.62, accent: false)
-                    SkeletonLine(widthFactor: 0.40, accent: true)
-                }
+                miniScreenCard(label: "图 2", topAccent: .blue, rows: [0.68, 0.84], highlightTop: true)
+                    .frame(width: 96, height: 84)
+                    .offset(x: 20, y: 56)
             }
+            .frame(width: 116, height: 140, alignment: .topLeading)
+
+            Text("重叠对齐")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.blue)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color.blue.opacity(0.10), in: Capsule())
         }
     }
 
-    private var middleMediaCard: some View {
-        IllustrationCardShell {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
-                    SkeletonLine(widthFactor: 0.84, accent: false)
-                    SkeletonLine(widthFactor: 0.56, accent: true)
-                }
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                DesignTokens.ink.opacity(0.16),
-                                Color(.tertiarySystemFill),
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: 50, height: 32)
+    private var stitchedOutput: some View {
+        VStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 6) {
+                miniChatRow(leadingDot: .orange, widthFactor: 0.72)
+                miniChatRow(leadingDot: .secondary, widthFactor: 0.56)
+                Divider().opacity(0.45)
+                miniChatRow(leadingDot: .blue, widthFactor: 0.68)
+                miniChatRow(leadingDot: .secondary, widthFactor: 0.82)
+                miniChatRow(leadingDot: .green, widthFactor: 0.60)
             }
+            .padding(10)
+            .frame(width: 112, height: 140, alignment: .topLeading)
+            .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.10), radius: 10, y: 4)
+
+            Text("去状态栏 · 无缝直出")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(DesignTokens.success)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(DesignTokens.success.opacity(0.12), in: Capsule())
         }
     }
 
-    private var bottomSummaryCard: some View {
-        IllustrationCardShell {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 5) {
-                    SkeletonLine(widthFactor: 0.72, accent: false)
-                    SkeletonLine(widthFactor: 0.46, accent: true)
-                    SkeletonLine(widthFactor: 0.60, accent: false)
-                }
-                Circle()
-                    .fill(DesignTokens.ink.opacity(0.12))
-                    .frame(width: 34, height: 34)
-                    .overlay(
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(DesignTokens.ink)
-                    )
+    private func miniScreenCard(
+        label: String,
+        topAccent: Color,
+        rows: [CGFloat],
+        highlightTop: Bool = false,
+        highlightBottom: Bool = false
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 4) {
+                Text(label)
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Capsule()
+                    .fill(Color.primary.opacity(0.16))
+                    .frame(width: 24, height: 4)
+            }
+
+            if highlightTop {
+                overlapBar
+            }
+
+            ForEach(Array(rows.enumerated()), id: \.offset) { idx, factor in
+                miniChatRow(leadingDot: idx == 0 ? topAccent : .secondary, widthFactor: factor)
+            }
+
+            Spacer(minLength: 0)
+
+            if highlightBottom {
+                overlapBar
             }
         }
+        .padding(7)
+        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.08), radius: 6, y: 2)
     }
 
-    private var shadowColor: Color {
-        colorScheme == .dark ? Color.black.opacity(0.45) : Color.black.opacity(0.12)
+    private var overlapBar: some View {
+        RoundedRectangle(cornerRadius: 3, style: .continuous)
+            .fill(Color.blue.opacity(0.20))
+            .overlay(
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .strokeBorder(Color.blue.opacity(0.55), lineWidth: 0.75)
+            )
+            .frame(height: 8)
+    }
+
+    private func miniChatRow(leadingDot: Color, widthFactor: CGFloat) -> some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(leadingDot.opacity(0.65))
+                .frame(width: 8, height: 8)
+            GeometryReader { geo in
+                Capsule()
+                    .fill(Color.primary.opacity(0.18))
+                    .frame(width: max(18, geo.size.width * widthFactor), height: 5)
+            }
+            .frame(height: 5)
+        }
     }
 
     private func triggerAppear() {
         if reduceMotion {
             appeared = true
         } else {
-            withAnimation(AppleMotion.smooth.delay(0.06)) {
+            withAnimation(AppleMotion.smooth.delay(0.05)) {
                 appeared = true
             }
         }
-    }
-}
-
-// MARK: - Supporting Illustration Primitives
-
-private struct IllustrationCardShell<Content: View>: View {
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        content()
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .frame(width: 224)
-            .background(Color(.secondarySystemGroupedBackground), in: shape)
-            .overlay(
-                shape.strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
-            )
-    }
-}
-
-private struct SkeletonLine: View {
-    let widthFactor: CGFloat
-    let accent: Bool
-
-    var body: some View {
-        GeometryReader { geo in
-            Capsule()
-                .fill(accent ? Color(.quaternaryLabel) : Color(.tertiaryLabel))
-                .frame(width: max(24, geo.size.width * widthFactor), height: 6)
-        }
-        .frame(height: 6)
-    }
-}
-
-private struct StitchSeamConnector: View {
-    let active: Bool
-
-    var body: some View {
-        ZStack {
-            Capsule()
-                .fill(DesignTokens.ink.opacity(active ? 0.25 : 0))
-                .frame(width: 8, height: 14)
-                .blur(radius: 4)
-            Capsule()
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            DesignTokens.ink.opacity(0.3),
-                            DesignTokens.ink,
-                            DesignTokens.ink.opacity(0.3),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .frame(width: 2.5, height: 14)
-                .scaleEffect(y: active ? 1 : 0.2)
-        }
-        .opacity(active ? 1 : 0)
     }
 }
