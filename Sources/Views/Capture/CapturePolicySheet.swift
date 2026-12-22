@@ -41,7 +41,7 @@ struct CapturePolicySheet: View {
         NavigationStack {
             List {
                 Section {
-                    Toggle("切出本软件后才开录", isOn: $server.waitForAppSwitch)
+                    Toggle("切出 PostShot 后再开录", isOn: $server.waitForAppSwitch)
                         .tint(DesignTokens.toggleTint)
                     VStack(alignment: .leading, spacing: 10) {
                         Text("开录延迟")

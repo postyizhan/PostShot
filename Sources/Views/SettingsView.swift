@@ -14,6 +14,7 @@ struct SettingsView: View {
     @State private var photoStatus: PHAuthorizationStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     @State private var showOnboarding = false
     @State private var showAlbumPicker = false
+    @State private var showBackgroundKeepAliveAlert = false
     @State private var tutorialMode: TutorialMode?
 
     private static let delayOptions = [0, 1, 2, 3, 5]
@@ -45,6 +46,12 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showAlbumPicker) {
                 AlbumPickerSheet(selectedAlbumName: $settings.targetAlbumName)
+            }
+            .alert("需保持 PostShot 在后台运行", isPresented: $showBackgroundKeepAliveAlert) {
+                Button("取消", role: .cancel) {}
+                Button("开启") { settings.backgroundKeepAliveEnabled = true }
+            } message: {
+                Text("开启后，在其他 App 中可直接从控制中心发起录屏。请勿上滑关闭 PostShot 后台，否则无法接收画面；后台待命会略微增加耗电。")
             }
             .onAppear(perform: refreshPhotoStatus)
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
@@ -123,11 +130,24 @@ struct SettingsView: View {
 
     // MARK: - 2. Recording & Feedback
 
+    private var backgroundKeepAliveBinding: Binding<Bool> {
+        Binding(
+            get: { settings.backgroundKeepAliveEnabled },
+            set: { newValue in
+                if newValue && !settings.backgroundKeepAliveEnabled {
+                    showBackgroundKeepAliveAlert = true
+                } else {
+                    settings.backgroundKeepAliveEnabled = false
+                }
+            }
+        )
+    }
+
     private var recordingAndFeedbackSection: some View {
         @Bindable var settings = settings
         @Bindable var bridgeServer = bridgeServer
-        return Section {
-            Toggle("切出本软件后才开录", isOn: $bridgeServer.waitForAppSwitch)
+        return Section("滚动录屏与反馈") {
+            Toggle("切出 PostShot 后再开录", isOn: $bridgeServer.waitForAppSwitch)
                 .tint(DesignTokens.toggleTint)
                 .disabled(bridgeServer.isBroadcastActive)
 
@@ -139,18 +159,14 @@ struct SettingsView: View {
             .tint(.secondary)
             .disabled(bridgeServer.isBroadcastActive)
 
-            Toggle("允许控制中心后台起录", isOn: $settings.backgroundKeepAliveEnabled)
+            Toggle("控制中心快捷起录", isOn: backgroundKeepAliveBinding)
                 .tint(DesignTokens.toggleTint)
 
-            Toggle("录屏开录提示音", isOn: $settings.soundEnabled)
+            Toggle("开录提示音", isOn: $settings.soundEnabled)
                 .tint(DesignTokens.toggleTint)
 
             Toggle("触觉反馈", isOn: $settings.hapticsEnabled)
                 .tint(DesignTokens.toggleTint)
-        } header: {
-            Text("滚动录屏与反馈")
-        } footer: {
-            Text("默认仅在点按录制按钮到录屏结束期间运行后台静音保活以节省电量；开启「允许控制中心后台起录」后会常驻保活，方便在其它 App 中直接从控制中心发起录屏。开录倒计时结束后播放提示音；触觉反馈用于裁切刻度与拼接、保存结果提示。")
         }
     }
 

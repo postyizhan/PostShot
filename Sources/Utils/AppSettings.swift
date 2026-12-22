@@ -79,9 +79,9 @@ enum OriginalCleanupPolicy: String, CaseIterable, Identifiable, Codable {
     var subtitle: String {
         switch self {
         case .keep:
-            return "导出后保留相册中的原始截图与录屏临时帧缓存。"
+            return "导出后保留原始截图与录屏缓存。"
         case .cleanAfterExport:
-            return "相册拼图导出后提示将原图移入系统「最近删除」（需系统确认）；录屏导出后自动彻底清空临时帧缓存。"
+            return "导出后提示将原图移入「最近删除」，并自动清理录屏缓存。"
         }
     }
 }
