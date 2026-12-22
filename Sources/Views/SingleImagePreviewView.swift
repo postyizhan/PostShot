@@ -48,10 +48,6 @@ struct SingleImagePreviewView: View {
                 currentIndex = count - 1
             }
         }
-        .confirmationDialog("删除这张截图？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
-            Button("删除截图", role: .destructive) { performDelete() }
-            Button("取消", role: .cancel) {}
-        }
     }
 
     // MARK: - Overlay
@@ -83,6 +79,10 @@ struct SingleImagePreviewView: View {
                     tint: .red
                 ) {
                     showDeleteConfirm = true
+                }
+                .confirmationDialog("删除这张截图？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+                    Button("删除截图", role: .destructive) { performDelete() }
+                    Button("取消", role: .cancel) {}
                 }
             } else {
                 Color.clear.frame(width: 44, height: 44)

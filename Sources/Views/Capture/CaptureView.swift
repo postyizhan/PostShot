@@ -60,10 +60,6 @@ struct CaptureView: View {
                         sheet
                     }
                 }
-                .confirmationDialog("丢弃这次录制？", isPresented: $showDiscardConfirm, titleVisibility: .visible) {
-                    Button("丢弃 \(server.frameCount) 帧", role: .destructive, action: discardRecording)
-                    Button("取消", role: .cancel) {}
-                }
                 .alert("无法整理录制内容", isPresented: loaderErrorBinding) {
                     Button("好", role: .cancel) {}
                 } message: {
@@ -173,9 +169,11 @@ struct CaptureView: View {
                 CaptureLastRecordingCard(
                     previews: server.previews,
                     zoomNamespace: captureZoomNamespace,
+                    showDiscardConfirm: $showDiscardConfirm,
                     onPreview: { previewItem = CapturePreviewItem(index: $0) },
                     onContinue: openEditor,
-                    onDiscard: requestDiscard
+                    onDiscard: requestDiscard,
+                    onConfirmDiscard: discardRecording
                 )
                 .matchedTransitionSource(id: "last-recording", in: captureZoomNamespace)
             } else {

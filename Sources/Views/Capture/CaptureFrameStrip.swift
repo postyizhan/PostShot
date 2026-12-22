@@ -74,9 +74,11 @@ private struct OptionalMatchedTransitionSource: ViewModifier {
 struct CaptureLastRecordingCard: View {
     let previews: [FrameBridgeServer.CapturedPreview]
     var zoomNamespace: Namespace.ID? = nil
+    @Binding var showDiscardConfirm: Bool
     let onPreview: (Int) -> Void
     let onContinue: () -> Void
     let onDiscard: () -> Void
+    let onConfirmDiscard: () -> Void
 
     private var hasEnoughFrames: Bool { previews.count >= CaptureStudioState.minimumStitchFrames }
 
@@ -108,6 +110,10 @@ struct CaptureLastRecordingCard: View {
             HStack(spacing: 10) {
                 Button("丢弃", action: onDiscard)
                     .buttonStyle(AppleSecondaryButtonStyle())
+                    .confirmationDialog("丢弃这次录制？", isPresented: $showDiscardConfirm, titleVisibility: .visible) {
+                        Button("丢弃 \(previews.count) 帧", role: .destructive, action: onConfirmDiscard)
+                        Button("取消", role: .cancel) {}
+                    }
                 Button(action: onContinue) {
                     Label("继续编辑", systemImage: "arrow.right")
                 }

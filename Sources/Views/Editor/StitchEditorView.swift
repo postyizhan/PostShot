@@ -14,6 +14,7 @@ struct StitchEditorView: View {
 
     @Environment(AppSettings.self) var settings
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State var mode: EditorMode = .preview
     @State var editTab: EditorPrimaryTab = .crop
@@ -104,10 +105,6 @@ struct StitchEditorView: View {
                 Button("取消", role: .cancel) { pendingStickerText = ""; editingStickerID = nil }
                 Button(editingStickerID == nil ? "添加" : "保存") { commitSticker() }
             } message: { Text(editingStickerID == nil ? "添加后可在画布上拖动位置" : "修改文字并应用当前文字样式") }
-            .confirmationDialog("放弃本次编辑？", isPresented: $showDiscardConfirm, titleVisibility: .visible) {
-                Button("放弃修改", role: .destructive) { exitEditMode(applyChanges: false) }
-                Button("继续编辑", role: .cancel) {}
-            }
             .sensoryFeedback(.selection, trigger: mode) { _, _ in settings.hapticsEnabled }
             .sensoryFeedback(.selection, trigger: editTab) { _, _ in settings.hapticsEnabled }
             .sensoryFeedback(.selection, trigger: beautifyMode) { _, _ in settings.hapticsEnabled }
@@ -151,7 +148,10 @@ struct StitchEditorView: View {
             } else {
                 EditTopBar(
                     hasEdits: hasEditsInSession, canUndo: undoStack.canUndo, canRedo: undoStack.canRedo,
-                    onCancel: handleEditCancel, onUndo: performUndo, onRedo: performRedo,
+                    showDiscardConfirm: $showDiscardConfirm,
+                    onCancel: handleEditCancel,
+                    onConfirmDiscard: { exitEditMode(applyChanges: false) },
+                    onUndo: performUndo, onRedo: performRedo,
                     onDone: { exitEditMode(applyChanges: true) }
                 )
             }
@@ -161,10 +161,20 @@ struct StitchEditorView: View {
 
     // MARK: - Center Stage
 
+    private var isCropStageActive: Bool { mode == .edit && editTab == .crop }
+
+    private var cropStageTransition: AnyTransition {
+        reduceMotion ? .opacity : .scale(scale: 1.04).combined(with: .opacity)
+    }
+
+    private var resultStageTransition: AnyTransition {
+        reduceMotion ? .opacity : .scale(scale: 0.94).combined(with: .opacity)
+    }
+
     @ViewBuilder
     private var centerStage: some View {
-        Group {
-            if mode == .edit && editTab == .crop {
+        ZStack {
+            if isCropStageActive {
                 VisualCropCanvasView(
                     model: model, cropTab: $cropTab, displayResultImage: displayResultImage, markup: markup,
                     hapticsEnabled: settings.hapticsEnabled, onPreviewSingle: { previewSingleIndex = $0 },
@@ -172,21 +182,27 @@ struct StitchEditorView: View {
                     onBeginCropDrag: { isDraggingCrop = true },
                     onEndCropDrag: { isDraggingCrop = false; recordUndoIfNeeded() }
                 )
+                .transition(cropStageTransition)
             } else if let seam = model.failedSeam {
                 SeamFailureRecoveryView(seam: seam, model: model) { framesSnapshot = model.images.map(\.id); showFramesSheet = true }
-            } else if model.isStitching || (model.result != nil && displayResultImage == nil) {
+                    .transition(.opacity)
+            } else if let displayResultImage {
+                resultPreviewStage(image: displayResultImage)
+                    .transition(resultStageTransition)
+            } else if model.isStitching || model.result != nil {
                 VStack(spacing: 14) {
                     ProgressView(value: model.progress).progressViewStyle(.linear).tint(DesignTokens.ink).frame(width: 200)
                     Text("正在拼接… \(Int((model.progress * 100).rounded()))%").font(.subheadline.weight(.medium)).monospacedDigit()
                 }
                 .padding(.horizontal, 24).padding(.vertical, 22).porcelainCardStyle(cornerRadius: 20)
-            } else if let displayResultImage {
-                resultPreviewStage(image: displayResultImage)
+                .transition(.opacity)
             } else {
                 ContentUnavailableView("需要至少 2 张截图", systemImage: "photo.on.rectangle.angled", description: Text("返回重新选择至少 2 张截图即可自动拼接。"))
+                    .transition(.opacity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .appleAnimation(AppleMotion.smooth, value: isCropStageActive)
     }
 
     private func resultPreviewStage(image: UIImage) -> some View {

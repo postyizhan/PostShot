@@ -83,7 +83,9 @@ struct EditTopBar: View {
     var hasEdits: Bool
     var canUndo: Bool
     var canRedo: Bool
+    @Binding var showDiscardConfirm: Bool
     var onCancel: () -> Void
+    var onConfirmDiscard: () -> Void
     var onUndo: () -> Void
     var onRedo: () -> Void
     var onDone: () -> Void
@@ -104,6 +106,10 @@ struct EditTopBar: View {
             }
             .buttonStyle(AppleTactileButtonStyle())
             .fixedSize(horizontal: true, vertical: false)
+            .confirmationDialog("放弃本次编辑？", isPresented: $showDiscardConfirm, titleVisibility: .visible) {
+                Button("放弃修改", role: .destructive, action: onConfirmDiscard)
+                Button("继续编辑", role: .cancel) {}
+            }
 
             Spacer(minLength: 6)
 
