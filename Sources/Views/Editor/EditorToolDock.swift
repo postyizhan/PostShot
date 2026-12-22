@@ -158,6 +158,57 @@ struct MarkupSubSelectorPill: View {
     }
 }
 
+/// Secondary bottom-zone selector pill for Beautify mode (`原图 | 质感 | 自定义`).
+struct BeautifySubSelectorPill: View {
+    @Binding var mode: BeautifyPresetMode
+    @Binding var markup: EditorMarkupState
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(BeautifyPresetMode.allCases) { preset in
+                let isSelected = mode == preset
+                Button {
+                    selectMode(preset)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: preset.systemImage)
+                            .font(.caption.weight(.semibold))
+                        Text(preset.title)
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                    .padding(.horizontal, 12)
+                    .frame(height: 34)
+                    .background(Capsule().fill(isSelected ? Color.primary.opacity(0.10) : Color.clear))
+                    .frame(minHeight: 44)
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(AppleTactileButtonStyle())
+            }
+        }
+        .padding(.horizontal, 4)
+        .frame(height: 42)
+        .liquidGlass(in: Capsule(), interactive: true)
+    }
+
+    private func selectMode(_ preset: BeautifyPresetMode) {
+        withAnimation(AppleMotion.snappy) {
+            switch preset {
+            case .original:
+                mode = .original
+                markup.applyBeautify(.original)
+            case .polished:
+                mode = .polished
+                markup.applyBeautify(.polished)
+            case .custom:
+                mode = .custom
+            }
+        }
+    }
+}
+
 /// Contextual floating Liquid Glass crop mode selector (`无眉头 | 仅标题栏 | 完整顶部` or `隐藏底栏 | 保留底栏`).
 struct EditorCropOptionsDock: View {
     let cropTab: CropAdjustTab
@@ -234,42 +285,29 @@ struct EditorEditBottomDock: View {
     @Binding var editTab: EditorPrimaryTab
     @Binding var cropTab: CropAdjustTab
     @Binding var activeMarkupTool: EditorTool?
+    @Binding var beautifyMode: BeautifyPresetMode
     @Binding var markup: EditorMarkupState
-    var isDrawingToolActive: Bool
     var isScanningRedact: Bool = false
     var modifiedTabs: Set<EditorPrimaryTab>
     var onAddTextSticker: () -> Void
     var onRescanAutoRedact: (() -> Void)? = nil
 
     var body: some View {
-        VStack(spacing: 8) {
-            if editTab == .markup && isDrawingToolActive {
-                hintCapsule("单指标注 · 双指滚动")
-            } else if editTab == .markup && activeMarkupTool == .redact && markup.redactMode == .auto && !markup.autoRedactRegions.isEmpty {
-                hintCapsule("点击识别框可切换打码")
+        LiquidGlassGroup(spacing: 8) {
+            VStack(spacing: 8) {
+                contextualBar
+
+                if editTab == .crop {
+                    CropSubSelectorPill(cropTab: $cropTab)
+                } else if editTab == .markup {
+                    MarkupSubSelectorPill(activeTool: $activeMarkupTool)
+                } else if editTab == .beautify {
+                    BeautifySubSelectorPill(mode: $beautifyMode, markup: $markup)
+                }
+
+                EditorPrimaryTabPill(selectedTab: $editTab, modifiedTabs: modifiedTabs)
             }
-
-            contextualBar
-
-            if editTab == .crop {
-                CropSubSelectorPill(cropTab: $cropTab)
-            } else if editTab == .markup {
-                MarkupSubSelectorPill(activeTool: $activeMarkupTool)
-            }
-
-            EditorPrimaryTabPill(selectedTab: $editTab, modifiedTabs: modifiedTabs)
         }
-    }
-
-    private func hintCapsule(_ text: String) -> some View {
-        Text(text)
-            .font(.caption2.weight(.medium))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5)
-            .liquidGlass(in: Capsule())
-            .allowsHitTesting(false)
-            .transition(.opacity)
     }
 
     @ViewBuilder
@@ -290,8 +328,10 @@ struct EditorEditBottomDock: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         case .beautify:
-            EditorBeautifyDock(markup: $markup)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+            if beautifyMode == .custom {
+                EditorBeautifyDock(markup: $markup)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
     }
 }

@@ -10,15 +10,20 @@ struct DockAdaptiveGlassContainer<Content: View>: View {
             rowContent
             ScrollView(.horizontal, showsIndicators: false) { rowContent }
         }
-        .frame(minHeight: 44)
+        .frame(height: 44)
         .clipShape(Capsule())
         .liquidGlass(in: Capsule(), interactive: true)
     }
 
     private var rowContent: some View {
-        HStack(spacing: 8) { content() }
-            .padding(.horizontal, 10)
+        HStack(spacing: 6) { content() }
+            .padding(.horizontal, 6)
     }
+}
+
+/// Hairline vertical divider separating groups inside a 44pt Liquid Glass sub-bar.
+struct DockBarDivider: View {
+    var body: some View { Rectangle().fill(Color.primary.opacity(0.14)).frame(width: 1, height: 18) }
 }
 
 /// Contextual Liquid Glass mode pill (`无眉头 | 仅标题栏 | 完整顶部` or `隐藏底栏 | 保留底栏`).
@@ -78,13 +83,13 @@ struct TextSubBar: View {
             Button(action: onAddTextSticker) {
                 Text("+ 文字")
                     .font(.caption.weight(.semibold)).foregroundStyle(.primary)
-                    .padding(.horizontal, 12).padding(.vertical, 7)
+                    .padding(.horizontal, 12).frame(height: 32)
                     .background(Color.primary.opacity(0.10), in: Capsule())
-                    .frame(minHeight: 44)
-                    .contentShape(Capsule())
-                    .lineLimit(1)
+                    .frame(minHeight: 44).contentShape(Capsule()).lineLimit(1)
             }
             .buttonStyle(AppleTactileButtonStyle())
+
+            DockBarDivider()
 
             HStack(spacing: 0) {
                 ForEach(Array(swatches.enumerated()), id: \.offset) { _, color in
@@ -92,14 +97,15 @@ struct TextSubBar: View {
                 }
             }
 
+            DockBarDivider()
+
             Button { markup.textHasBackground.toggle() } label: {
                 Image(systemName: markup.textHasBackground ? "text.bubble.fill" : "text.bubble")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(markup.textHasBackground ? Color.primary : Color.secondary)
-                    .frame(width: 34, height: 34)
-                    .background(markup.textHasBackground ? Color.primary.opacity(0.14) : Color.primary.opacity(0.06), in: Circle())
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Circle())
+                    .frame(width: 32, height: 32)
+                    .background(markup.textHasBackground ? Color.primary.opacity(0.12) : Color.clear, in: Circle())
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Circle())
             }
             .buttonStyle(AppleTactileButtonStyle())
             .accessibilityLabel("文字底色气泡")
@@ -113,7 +119,7 @@ struct DrawSubBar: View {
     private let swatches: [Color] = [.red, .orange, .yellow, .green, .blue]
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             Menu {
                 ForEach(DrawBrushStyle.allCases, id: \.self) { style in
                     Button { markup.brushStyle = style } label: { Label(style.title, systemImage: style.systemImage) }
@@ -121,12 +127,14 @@ struct DrawSubBar: View {
             } label: {
                 Image(systemName: markup.brushStyle.systemImage)
                     .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 32, height: 32)
                     .background(Color.primary.opacity(0.10), in: Circle())
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Circle())
             }
             .accessibilityLabel("画笔样式")
+
+            DockBarDivider()
 
             HStack(spacing: 0) {
                 ForEach(Array(swatches.enumerated()), id: \.offset) { _, color in
@@ -134,25 +142,31 @@ struct DrawSubBar: View {
                 }
             }
 
+            DockBarDivider()
+
             BrushWidthChips(brushWidth: $markup.brushWidth)
 
-            let hasDrawStrokes = markup.strokes.contains { $0.redactStyle == nil }
-            Button { showClearConfirm = true } label: {
-                Image(systemName: "trash")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(hasDrawStrokes ? Color.primary : Color.secondary.opacity(0.45))
-                    .frame(width: 34, height: 34)
-                    .background(Color.primary.opacity(0.08), in: Circle())
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(AppleTactileButtonStyle())
-            .disabled(!hasDrawStrokes)
-            .accessibilityLabel("清空画笔")
-            .confirmationDialog("清空所有画笔？", isPresented: $showClearConfirm, titleVisibility: .visible) {
-                Button("清空画笔", role: .destructive) { markup.strokes.removeAll { $0.redactStyle == nil } }
-                Button("取消", role: .cancel) {}
-            }
+            DockBarDivider()
+
+            clearButton
+        }
+    }
+
+    private var clearButton: some View {
+        let hasDrawStrokes = markup.strokes.contains { $0.redactStyle == nil }
+        return Button { showClearConfirm = true } label: {
+            Image(systemName: "trash")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(hasDrawStrokes ? Color.primary : Color.secondary.opacity(0.45))
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(AppleTactileButtonStyle())
+        .disabled(!hasDrawStrokes)
+        .accessibilityLabel("清空画笔")
+        .confirmationDialog("清空所有画笔？", isPresented: $showClearConfirm, titleVisibility: .visible) {
+            Button("清空画笔", role: .destructive) { markup.strokes.removeAll { $0.redactStyle == nil } }
+            Button("取消", role: .cancel) {}
         }
     }
 }
@@ -162,53 +176,56 @@ struct BeautifySubBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                DockFilterChip(title: "原图", isSelected: markup.beautifyPreferences.isOriginal) {
-                    animateChange { markup.applyBeautify(.original) }
+        HStack(spacing: 6) {
+            DockFilterChip(title: "圆角", isSelected: markup.beautifyCornerRadius > 0) {
+                animateChange {
+                    let radius = EditorBeautifyPreferences.appleCornerRadius
+                    markup.beautifyCornerRadius = markup.beautifyCornerRadius > 0 ? 0 : radius
                 }
-                DockFilterChip(title: "质感", isSelected: markup.beautifyPreferences == .polished) {
-                    animateChange { markup.applyBeautify(.polished) }
-                }
-                DockFilterChip(title: "圆角", isSelected: markup.beautifyCornerRadius > 0) {
-                    animateChange { markup.beautifyCornerRadius = markup.beautifyCornerRadius > 0 ? 0 : 20 }
-                }
-                DockFilterChip(title: "阴影", isSelected: markup.beautifyShadow) {
-                    animateChange { markup.beautifyShadow.toggle() }
-                }
-                DockFilterChip(title: "外框", isSelected: markup.beautifyFrame) {
-                    animateChange { markup.beautifyFrame.toggle() }
-                }
-                if markup.beautifyShadow {
-                    backgroundPicker
-                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
-                }
+            }
+            DockFilterChip(title: "阴影", isSelected: markup.beautifyShadow) {
+                animateChange { markup.beautifyShadow.toggle() }
+            }
+            DockFilterChip(title: "外框", isSelected: markup.beautifyFrame) {
+                animateChange { markup.beautifyFrame.toggle() }
+            }
+            if markup.beautifyShadow {
+                DockBarDivider()
+                    .transition(.opacity)
+                shadowStyleMenu
+                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
             }
         }
     }
 
-    private var backgroundPicker: some View {
-        HStack(spacing: 2) {
+    private var shadowStyleMenu: some View {
+        Menu {
             ForEach(EditorMarkupState.BeautifyBackground.allCases) { bg in
-                let isSelected = markup.beautifyBackground == bg
                 Button {
                     animateChange { markup.beautifyBackground = bg }
                 } label: {
-                    Text(bg.title)
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(1)
-                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                        .background(isSelected ? Color.primary.opacity(0.14) : Color.clear, in: Capsule())
-                        .frame(minHeight: 44)
-                        .contentShape(Capsule())
+                    if markup.beautifyBackground == bg {
+                        Label(bg.title, systemImage: "checkmark")
+                    } else {
+                        Text(bg.title)
+                    }
                 }
-                .buttonStyle(AppleTactileButtonStyle())
             }
+        } label: {
+            HStack(spacing: 4) {
+                Text(markup.beautifyBackground.title)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+            }
+            .foregroundStyle(Color.primary)
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+            .background(Color.primary.opacity(0.08), in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Capsule())
         }
-        .padding(.horizontal, 3)
-        .background(Color.primary.opacity(0.06), in: Capsule())
         .accessibilityLabel("阴影风格")
     }
 
@@ -227,14 +244,11 @@ private struct DockFilterChip: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.caption.weight(.semibold))
+                .font(.caption.weight(isSelected ? .semibold : .medium))
                 .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(isSelected ? Color.primary.opacity(0.14) : Color.primary.opacity(0.06), in: Capsule())
-                .frame(minHeight: 44)
-                .contentShape(Capsule())
-                .lineLimit(1)
+                .padding(.horizontal, 12).frame(height: 32)
+                .background(isSelected ? Color.primary.opacity(0.12) : Color.clear, in: Capsule())
+                .frame(minHeight: 44).contentShape(Capsule()).lineLimit(1)
         }
         .buttonStyle(AppleTactileButtonStyle())
     }
@@ -250,7 +264,7 @@ private struct ColorSwatchDot: View {
             Circle().fill(color).frame(width: 20, height: 20)
                 .overlay(Circle().strokeBorder(Color.primary.opacity(0.18), lineWidth: 1))
                 .overlay(Circle().strokeBorder(isSelected ? Color.primary.opacity(0.85) : .clear, lineWidth: 2).padding(-3))
-                .frame(width: 30, height: 44)
+                .frame(width: 28, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(AppleTactileButtonStyle())
@@ -259,6 +273,8 @@ private struct ColorSwatchDot: View {
 
 private struct BrushWidthChips: View {
     @Binding var brushWidth: CGFloat
+    @Namespace private var widthNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct Tier: Identifiable { let id, title: String; let value: CGFloat }
     private let tiers: [Tier] = [
@@ -274,25 +290,32 @@ private struct BrushWidthChips: View {
     }
 
     var body: some View {
-        HStack(spacing: 1) {
+        HStack(spacing: 0) {
             ForEach(tiers) { tier in
                 let isSelected = activeTier.id == tier.id
-                Button { brushWidth = tier.value } label: {
+                Button {
+                    withAnimation(AppleMotion.animation(AppleMotion.snappy, reduceMotion: reduceMotion)) {
+                        brushWidth = tier.value
+                    }
+                } label: {
                     Text(tier.title)
-                        .font(.caption.weight(.semibold))
+                        .font(.caption.weight(isSelected ? .semibold : .medium))
                         .lineLimit(1)
                         .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                         .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                        .background(isSelected ? Color.primary.opacity(0.14) : Color.clear, in: Capsule())
+                        .frame(height: 32)
+                        .background {
+                            if isSelected {
+                                Capsule().fill(Color.primary.opacity(0.12))
+                                    .matchedGeometryEffect(id: "brushWidthActive", in: widthNamespace)
+                            }
+                        }
                         .frame(minHeight: 44)
                         .contentShape(Capsule())
                 }
                 .buttonStyle(AppleTactileButtonStyle())
             }
         }
-        .padding(.horizontal, 3)
-        .background(Color.primary.opacity(0.08), in: Capsule())
         .fixedSize()
         .accessibilityLabel("画笔粗细")
     }

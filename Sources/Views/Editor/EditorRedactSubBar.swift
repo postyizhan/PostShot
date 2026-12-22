@@ -8,8 +8,9 @@ struct RedactSubBar: View {
     var onRescanAutoRedact: (() -> Void)? = nil
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             RedactModeToggle(selection: $markup.redactMode)
+            DockBarDivider()
             if markup.redactMode == .manual {
                 manualControls
             } else {
@@ -21,6 +22,7 @@ struct RedactSubBar: View {
     @ViewBuilder
     private var manualControls: some View {
         RedactStyleChips(selection: $markup.manualRedactStyle)
+        DockBarDivider()
         let hasRedactStrokes = markup.strokes.contains { $0.redactStyle != nil }
         Button {
             markup.strokes.removeAll { $0.redactStyle != nil }
@@ -28,8 +30,6 @@ struct RedactSubBar: View {
             Image(systemName: "trash")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(hasRedactStrokes ? Color.primary : Color.secondary.opacity(0.45))
-                .frame(width: 34, height: 34)
-                .background(Color.primary.opacity(0.08), in: Circle())
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Circle())
         }
@@ -40,23 +40,18 @@ struct RedactSubBar: View {
 
     @ViewBuilder
     private var autoControls: some View {
-        autoStatusBadge
+        autoStatusLabel
+        DockBarDivider()
         categoryFilterButton
         autoStyleMenu
-        if let onRescanAutoRedact {
-            rescanButton(action: onRescanAutoRedact)
-        }
+        if let onRescanAutoRedact { rescanButton(action: onRescanAutoRedact) }
     }
 
     private var categoryFilterButton: some View {
         Menu { categoryFilterMenu } label: {
             Image(systemName: "line.3.horizontal.decrease.circle")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-                .frame(width: 34, height: 34)
-                .background(Color.primary.opacity(0.08), in: Circle())
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Circle())
+                .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                .frame(minWidth: 44, minHeight: 44).contentShape(Circle())
         }
         .accessibilityLabel("敏感类型筛选")
     }
@@ -74,59 +69,36 @@ struct RedactSubBar: View {
                 Text(markup.autoRedactStyle.title)
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold))
             }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .font(.caption.weight(.semibold)).foregroundStyle(.primary)
+            .padding(.horizontal, 10).frame(height: 32)
             .background(Color.primary.opacity(0.08), in: Capsule())
-            .frame(minHeight: 44)
-            .contentShape(Capsule())
+            .frame(minHeight: 44).contentShape(Capsule())
         }
         .accessibilityLabel("自动打码样式")
     }
 
     private func rescanButton(action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 3) {
-                Image(systemName: "arrow.clockwise")
-                Text("重扫")
-            }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(isScanningRedact ? Color.secondary.opacity(0.5) : Color.primary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(Color.primary.opacity(0.08), in: Capsule())
-            .frame(minHeight: 44)
-            .contentShape(Capsule())
+            Image(systemName: "arrow.clockwise")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(isScanningRedact ? Color.secondary.opacity(0.5) : Color.primary)
+                .frame(minWidth: 44, minHeight: 44).contentShape(Circle())
         }
-        .buttonStyle(AppleTactileButtonStyle())
-        .disabled(isScanningRedact)
+        .buttonStyle(AppleTactileButtonStyle()).disabled(isScanningRedact)
         .accessibilityLabel("重新扫描敏感信息")
     }
 
     @ViewBuilder
-    private var autoStatusBadge: some View {
+    private var autoStatusLabel: some View {
         if isScanningRedact {
-            HStack(spacing: 5) {
-                ProgressView().controlSize(.small)
-                Text("识别中…")
-            }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(Color.primary.opacity(0.08), in: Capsule())
-            .lineLimit(1)
+            HStack(spacing: 5) { ProgressView().controlSize(.small); Text("识别中…") }
+                .font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.horizontal, 4).lineLimit(1)
         } else {
             let enabledCount = markup.autoRedactRegions.filter(\.isEnabled).count
-            let label = markup.autoRedactRegions.isEmpty ? "未发现敏感项" : "命中 \(enabledCount) 处"
-            Text(label)
+            Text(markup.autoRedactRegions.isEmpty ? "无敏感项" : "命中 \(enabledCount)")
                 .font(.caption.weight(.semibold).monospacedDigit())
                 .foregroundStyle(enabledCount > 0 ? Color.primary : Color.secondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Color.primary.opacity(enabledCount > 0 ? 0.10 : 0.06), in: Capsule())
-                .lineLimit(1)
+                .padding(.horizontal, 4).lineLimit(1)
         }
     }
 
@@ -134,24 +106,16 @@ struct RedactSubBar: View {
     private var categoryFilterMenu: some View {
         ForEach(AutoRedactCategory.allCases) { category in
             Button { toggleAutoCategory(category) } label: {
-                if markup.autoRedactTargets.contains(category) {
-                    Label(category.title, systemImage: "checkmark")
-                } else {
-                    Text(category.title)
-                }
+                if markup.autoRedactTargets.contains(category) { Label(category.title, systemImage: "checkmark") }
+                else { Text(category.title) }
             }
         }
     }
 
     private func toggleAutoCategory(_ category: AutoRedactCategory) {
-        let shouldEnable: Bool
-        if markup.autoRedactTargets.contains(category) {
-            markup.autoRedactTargets.remove(category)
-            shouldEnable = false
-        } else {
-            markup.autoRedactTargets.insert(category)
-            shouldEnable = true
-        }
+        let shouldEnable = !markup.autoRedactTargets.contains(category)
+        if shouldEnable { markup.autoRedactTargets.insert(category) }
+        else { markup.autoRedactTargets.remove(category) }
         for idx in markup.autoRedactRegions.indices where markup.autoRedactRegions[idx].category == category {
             markup.autoRedactRegions[idx].isEnabled = shouldEnable
         }
@@ -160,53 +124,60 @@ struct RedactSubBar: View {
 
 private struct RedactModeToggle: View {
     @Binding var selection: RedactMode
+    @Namespace private var modeNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 2) {
-            modeButton(.manual, title: "手动")
-            modeButton(.auto, title: "自动")
+        HStack(spacing: 0) {
+            RedactSegmentButton(title: "手动", isSelected: selection == .manual, padH: 10,
+                                id: "redactModeActive", namespace: modeNamespace, reduceMotion: reduceMotion) { selection = .manual }
+            RedactSegmentButton(title: "自动", isSelected: selection == .auto, padH: 10,
+                                id: "redactModeActive", namespace: modeNamespace, reduceMotion: reduceMotion) { selection = .auto }
         }
-        .padding(3)
-        .background(Color.primary.opacity(0.08), in: Capsule())
-    }
-
-    private func modeButton(_ mode: RedactMode, title: String) -> some View {
-        let isSelected = selection == mode
-        return Button { selection = mode } label: {
-            Text(title).font(.caption.weight(.semibold)).lineLimit(1)
-                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(isSelected ? Color.primary.opacity(0.12) : Color.clear, in: Capsule())
-                .frame(minHeight: 44)
-                .contentShape(Capsule())
-        }
-        .buttonStyle(AppleTactileButtonStyle())
+        .fixedSize()
     }
 }
 
 private struct RedactStyleChips: View {
     @Binding var selection: ManualRedactStyle
+    @Namespace private var styleNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             ForEach(ManualRedactStyle.allCases) { style in
-                let isSelected = selection == style
-                Button { selection = style } label: {
-                    Text(style.title)
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(1)
-                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
-                        .background(isSelected ? Color.primary.opacity(0.14) : Color.clear, in: Capsule())
-                        .frame(minHeight: 44)
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(AppleTactileButtonStyle())
+                RedactSegmentButton(title: style.title, isSelected: selection == style, padH: 9,
+                                    id: "redactStyleActive", namespace: styleNamespace, reduceMotion: reduceMotion) { selection = style }
             }
         }
-        .padding(.horizontal, 3)
-        .background(Color.primary.opacity(0.08), in: Capsule())
         .fixedSize()
+    }
+}
+
+private struct RedactSegmentButton: View {
+    let title: String
+    let isSelected: Bool
+    let padH: CGFloat
+    let id: String
+    let namespace: Namespace.ID
+    let reduceMotion: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            withAnimation(AppleMotion.animation(AppleMotion.snappy, reduceMotion: reduceMotion), action)
+        } label: {
+            Text(title)
+                .font(.caption.weight(isSelected ? .semibold : .medium)).lineLimit(1)
+                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                .padding(.horizontal, padH).frame(height: 32)
+                .background {
+                    if isSelected {
+                        Capsule().fill(Color.primary.opacity(0.12)).matchedGeometryEffect(id: id, in: namespace)
+                    }
+                }
+                .frame(minHeight: 44).contentShape(Capsule())
+        }
+        .buttonStyle(AppleTactileButtonStyle())
     }
 }

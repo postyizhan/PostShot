@@ -20,6 +20,7 @@ struct StitchEditorView: View {
     @State var isChromeHidden = false
     @State var cropTab: CropAdjustTab = .top
     @State var activeMarkupTool: EditorTool? = .draw
+    @State var beautifyMode: BeautifyPresetMode = .original
     @State var markup = EditorMarkupState()
     @State var selectedIndex: Int = 0
     @State var displayResultImage: UIImage?
@@ -45,6 +46,8 @@ struct StitchEditorView: View {
     @State var isCopyingImage = false
     @State var toastMessage: String?
     @State var toastIsError = false
+    @State var toastSystemImage: String?
+    @State var didShowDrawHintInSession = false
     @State var redactController = EditorRedactController()
 
     init(
@@ -59,7 +62,7 @@ struct StitchEditorView: View {
         self.onExportSucceeded = onExportSucceeded
     }
 
-    private var isDrawingToolActive: Bool {
+    var isDrawingToolActive: Bool {
         mode == .edit && editTab == .markup
             && (activeMarkupTool == .draw || (activeMarkupTool == .redact && markup.redactMode == .manual))
     }
@@ -78,6 +81,7 @@ struct StitchEditorView: View {
                 onImagesChanged: handleImagesChanged, onStitchingFinished: handleStitchingFinished,
                 onRecordUndo: recordUndoIfNeeded,
                 onAutoRedactContextChanged: {
+                    showDrawHintIfNeeded()
                     if mode == .edit, editTab == .markup, activeMarkupTool == .redact, markup.redactMode == .auto {
                         runAutoRedactScan(force: false)
                     }
@@ -104,6 +108,7 @@ struct StitchEditorView: View {
             }
             .sensoryFeedback(.selection, trigger: mode) { _, _ in settings.hapticsEnabled }
             .sensoryFeedback(.selection, trigger: editTab) { _, _ in settings.hapticsEnabled }
+            .sensoryFeedback(.selection, trigger: beautifyMode) { _, _ in settings.hapticsEnabled }
     }
 
     @ViewBuilder
@@ -117,9 +122,9 @@ struct StitchEditorView: View {
     @ViewBuilder
     private var toastOverlay: some View {
         if let toastMessage {
-            AppleToastBanner(message: toastMessage,
-                             systemImage: toastIsError ? "exclamationmark.circle.fill" : "checkmark.circle.fill",
-                             tint: toastIsError ? .orange : DesignTokens.success)
+            let icon = toastSystemImage ?? (toastIsError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+            let tint: Color = toastIsError ? .orange : (toastSystemImage == nil ? DesignTokens.success : .primary)
+            AppleToastBanner(message: toastMessage, systemImage: icon, tint: tint)
                 .padding(.top, 64).transition(.move(edge: .top).combined(with: .opacity)).allowsHitTesting(false)
         }
     }
@@ -237,8 +242,8 @@ struct StitchEditorView: View {
             } else {
                 EditorEditBottomDock(
                     model: model, editTab: $editTab, cropTab: $cropTab,
-                    activeMarkupTool: $activeMarkupTool, markup: $markup,
-                    isDrawingToolActive: isDrawingToolActive, isScanningRedact: redactController.isScanningRedact,
+                    activeMarkupTool: $activeMarkupTool, beautifyMode: $beautifyMode, markup: $markup,
+                    isScanningRedact: redactController.isScanningRedact,
                     modifiedTabs: modifiedEditTabs,
                     onAddTextSticker: { editingStickerID = nil; pendingStickerText = ""; showTextPrompt = true },
                     onRescanAutoRedact: { runAutoRedactScan(force: true) }

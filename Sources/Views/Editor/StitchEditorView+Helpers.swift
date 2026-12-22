@@ -66,6 +66,8 @@ extension StitchEditorView {
         undoStack.reset(to: initial)
         lastComposedOutputCrop = currentOutputCrop
         editTab = .crop; cropTab = .top; isChromeHidden = false
+        didShowDrawHintInSession = false
+        beautifyMode = BeautifyPresetMode.matching(markup.beautifyPreferences)
         redactController.preparePreviewLayersIfNeeded(for: displayResultImage)
         withAnimation(AppleMotion.snappy) { mode = .edit }
     }
@@ -98,6 +100,9 @@ extension StitchEditorView {
         isApplyingUndoRedo = true
         model.topCropFraction = snap.crop.topCropFraction; model.bottomCropFraction = snap.crop.bottomCropFraction
         model.headerMode = snap.crop.headerMode; model.keepFooter = snap.crop.keepFooter; markup = snap.markup
+        if beautifyMode != .custom {
+            beautifyMode = BeautifyPresetMode.matching(snap.markup.beautifyPreferences)
+        }
         Task { @MainActor in
             isApplyingUndoRedo = false
             if editTab != .crop || cropTab == .segments { recompositeIfOutputCropDirty() }
@@ -120,14 +125,24 @@ extension StitchEditorView {
         }
     }
 
-    func showToast(_ message: String, isError: Bool) {
+    func showToast(_ message: String, isError: Bool, systemImage: String? = nil) {
         toastTask?.cancel()
-        withAnimation(AppleMotion.snappy) { toastMessage = message; toastIsError = isError }
+        withAnimation(AppleMotion.snappy) {
+            toastMessage = message
+            toastIsError = isError
+            toastSystemImage = systemImage
+        }
         toastTask = Task {
             try? await Task.sleep(nanoseconds: 2_200_000_000)
             guard !Task.isCancelled else { return }
-            withAnimation(AppleMotion.gentle) { toastMessage = nil }
+            withAnimation(AppleMotion.gentle) { toastMessage = nil; toastSystemImage = nil }
         }
+    }
+
+    func showDrawHintIfNeeded() {
+        guard isDrawingToolActive, !didShowDrawHintInSession else { return }
+        didShowDrawHintInSession = true
+        showToast("单指标注 · 双指滚动", isError: false, systemImage: "hand.draw")
     }
 
     func recompositeIfOutputCropDirty() {

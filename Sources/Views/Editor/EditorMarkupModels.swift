@@ -75,6 +75,8 @@ struct EditorBeautifyPreferences: Equatable, Sendable {
     var frame: Bool
     var background: EditorMarkupState.BeautifyBackground
 
+    static let appleCornerRadius: CGFloat = 20
+
     static let defaultPreset = EditorBeautifyPreferences(
         cornerRadius: 0,
         shadow: false,
@@ -88,13 +90,42 @@ struct EditorBeautifyPreferences: Equatable, Sendable {
         background: .auto
     )
     static let polished = EditorBeautifyPreferences(
-        cornerRadius: 20,
+        cornerRadius: appleCornerRadius,
         shadow: true,
         frame: true,
         background: .dark
     )
 
     var isOriginal: Bool { cornerRadius == 0 && !shadow && !frame }
+}
+
+/// Secondary mode selector for the Beautify editor dock (`原图 | 质感 | 自定义`).
+enum BeautifyPresetMode: String, CaseIterable, Identifiable, Sendable {
+    case original, polished, custom
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .original: return "原图"
+        case .polished: return "质感"
+        case .custom: return "自定义"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .original: return "photo"
+        case .polished: return "sparkles"
+        case .custom: return "slider.horizontal.3"
+        }
+    }
+
+    static func matching(_ preferences: EditorBeautifyPreferences) -> BeautifyPresetMode {
+        if preferences.isOriginal { return .original }
+        if preferences == .polished { return .polished }
+        return .custom
+    }
 }
 
 /// Non-destructive markup, redaction, and beautify parameters for the editor.

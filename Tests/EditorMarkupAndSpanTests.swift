@@ -114,6 +114,35 @@ final class EditorMarkupAndSpanTests: XCTestCase {
         XCTAssertEqual(EditorPrimaryTab.allCases, [.crop, .markup, .beautify])
     }
 
+    func testBeautifyPresetModeMatchingCoversOriginalPolishedAndCustom() {
+        XCTAssertEqual(BeautifyPresetMode.matching(.original), .original)
+        XCTAssertEqual(BeautifyPresetMode.matching(.polished), .polished)
+
+        let cornerOnly = EditorBeautifyPreferences(
+            cornerRadius: EditorBeautifyPreferences.appleCornerRadius,
+            shadow: false,
+            frame: false,
+            background: .auto
+        )
+        XCTAssertEqual(BeautifyPresetMode.matching(cornerOnly), .custom)
+
+        let shadowWithLight = EditorBeautifyPreferences(
+            cornerRadius: 0,
+            shadow: true,
+            frame: false,
+            background: .light
+        )
+        XCTAssertEqual(BeautifyPresetMode.matching(shadowWithLight), .custom)
+
+        let frameOnly = EditorBeautifyPreferences(
+            cornerRadius: 0,
+            shadow: false,
+            frame: true,
+            background: .auto
+        )
+        XCTAssertEqual(BeautifyPresetMode.matching(frameOnly), .custom)
+    }
+
     func testMarkupAndBeautifyDirtyTrackingReflectsEditsAndUndo() {
         let baseline = EditorMarkupState()
         var state = baseline
