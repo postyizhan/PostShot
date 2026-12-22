@@ -79,6 +79,7 @@ struct CaptureView: View {
         .sensoryFeedback(trigger: server.capturePhase) { _, newPhase in
             guard settings.hapticsEnabled else { return nil }
             switch newPhase {
+            case .starting: return .impact(weight: .light)
             case .recording: return .impact(weight: .medium)
             case .finished: return .success
             case .error: return .error
@@ -150,13 +151,16 @@ struct CaptureView: View {
                 breathing: current.showsBreathingRing,
                 extensionBundleID: extensionBundleID,
                 isEnabled: !loader.isProcessing,
-                onShutterPressed: { keepAlive.armForBroadcastLaunch() }
+                onShutterPressed: {
+                    keepAlive.armForBroadcastLaunch()
+                    server.markBroadcastStarting()
+                }
             )
             CapturePolicyChip(
                 summary: CaptureStudioState.policySummary(
                     waitForAppSwitch: server.waitForAppSwitch, extraDelaySeconds: server.extraDelaySeconds
                 ),
-                isEnabled: !current.isBroadcastActive && !loader.isProcessing
+                isEnabled: !current.isBroadcastActive && server.capturePhase != .starting && !loader.isProcessing
             ) { showPolicySheet = true }
         }
     }

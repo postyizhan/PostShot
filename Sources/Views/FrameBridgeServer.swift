@@ -5,6 +5,7 @@ import UIKit
 
 enum CapturePhase: Equatable {
     case ready
+    case starting
     case waitingForSwitch
     case countingDown(seconds: Int)
     case recording
@@ -15,14 +16,8 @@ enum CapturePhase: Equatable {
 
 private final class NotificationToken: @unchecked Sendable {
     private let rawToken: NSObjectProtocol
-
-    init(_ rawToken: NSObjectProtocol) {
-        self.rawToken = rawToken
-    }
-
-    deinit {
-        NotificationCenter.default.removeObserver(rawToken)
-    }
+    init(_ rawToken: NSObjectProtocol) { self.rawToken = rawToken }
+    deinit { NotificationCenter.default.removeObserver(rawToken) }
 }
 
 /// Main-app side of the loopback frame bridge: receives length-prefixed `FrameProtocol` messages
@@ -74,6 +69,8 @@ final class FrameBridgeServer {
     @ObservationIgnored private let transport: FrameBridgeTransport
     @ObservationIgnored private var observers: [NotificationToken] = []
     @ObservationIgnored private var readyTimerTask: Task<Void, Never>?
+    @ObservationIgnored private var startingTimeoutTask: Task<Void, Never>?
+    @ObservationIgnored private var preStartingPhase: CapturePhase?
     @ObservationIgnored private var eventContinuation: AsyncStream<FrameBridgeTransport.Event>.Continuation?
     @ObservationIgnored private var eventConsumerTask: Task<Void, Never>?
     @ObservationIgnored private var activeSessionID: UInt64 = 0
@@ -100,6 +97,8 @@ final class FrameBridgeServer {
 
     deinit {
         readyTimerTask?.cancel()
+        startingTimeoutTask?.cancel()
+        preStartingPhase = nil
         eventContinuation?.finish()
         eventConsumerTask?.cancel()
     }
@@ -110,16 +109,16 @@ final class FrameBridgeServer {
     }
 
     func stop() {
-        readyTimerTask?.cancel()
-        readyTimerTask = nil
+        readyTimerTask?.cancel(); readyTimerTask = nil
+        clearStartingState()
         stopEventStream()
         transport.stop()
     }
 
     /// Clears collected frames and disk files for a fresh recording (restarts listener if needed).
     func reset() {
-        readyTimerTask?.cancel()
-        readyTimerTask = nil
+        readyTimerTask?.cancel(); readyTimerTask = nil
+        clearStartingState()
         activeSessionID = gateBox.bumpSessionAndReset()
         frameStore.reset()
         previews.removeAll()
@@ -129,6 +128,32 @@ final class FrameBridgeServer {
         setPhase(.ready)
         onBroadcastActivityChanged?(false)
         transport.ensureListening()
+    }
+
+    func markBroadcastStarting(timeout: TimeInterval = 15) {
+        guard !isBroadcastActive, capturePhase != .starting else { return }
+        preStartingPhase = capturePhase
+        setPhase(.starting)
+        scheduleStartingTimeout(seconds: timeout)
+    }
+
+    func cancelStartingIfPending() {
+        let restore = capturePhase == .starting ? (preStartingPhase ?? .ready) : nil
+        clearStartingState()
+        if let restore { setPhase(restore) }
+    }
+
+    private func scheduleStartingTimeout(seconds: TimeInterval) {
+        startingTimeoutTask?.cancel()
+        let nanos = UInt64(max(0, seconds) * 1_000_000_000)
+        startingTimeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: nanos)
+            if !Task.isCancelled { self?.cancelStartingIfPending() }
+        }
+    }
+
+    private func clearStartingState() {
+        startingTimeoutTask?.cancel(); startingTimeoutTask = nil; preStartingPhase = nil
     }
 
     // MARK: - Lifecycle & Gate Synchronization
@@ -167,6 +192,7 @@ final class FrameBridgeServer {
     func handleForegroundChange(_ isForeground: Bool) {
         if isForeground {
             transport.ensureListening()
+            if capturePhase == .starting { scheduleStartingTimeout(seconds: 1.5) }
         }
         let now = clock()
         let wasRecording = (capturePhase == .recording)
@@ -225,6 +251,7 @@ final class FrameBridgeServer {
         if phase == .recording, recordingStartedAt == nil { recordingStartedAt = Date() }
         switch phase {
         case .ready: status = "准备就绪"
+        case .starting: status = "等待系统开始录屏…"
         case .waitingForSwitch: status = "已连接，请切换至目标页面"
         case .countingDown(let sec): status = "准备开录，\(sec) 秒后开始"
         case .recording: status = "正在采集画面"
@@ -315,9 +342,10 @@ final class FrameBridgeServer {
         case .connected:
             isFinished = false
             diagnosticStatus = "扩展已连接"
-            if !gateBox.isBroadcastActive { setPhase(.ready) }
+            if !gateBox.isBroadcastActive && capturePhase != .starting { setPhase(.ready) }
         case .started(let sessionID, let readyAt):
             guard sessionID >= activeSessionID else { return }
+            clearStartingState()
             adoptSession(sessionID)
             onBroadcastStarted?()
             onBroadcastActivityChanged?(true)
@@ -339,8 +367,7 @@ final class FrameBridgeServer {
 
     private func handleUnexpectedDisconnect(sessionID: UInt64, reason: String) {
         guard sessionID >= activeSessionID else { return }
-        readyTimerTask?.cancel()
-        readyTimerTask = nil
+        readyTimerTask?.cancel(); readyTimerTask = nil
         isFinished = false
         recordingStartedAt = nil
         diagnosticStatus = "扩展意外断开（\(reason)）"
@@ -352,8 +379,7 @@ final class FrameBridgeServer {
     private func handleControl(_ raw: String, sessionID: UInt64?) {
         if raw.hasPrefix("finished") {
             guard let sid = sessionID, sid == activeSessionID else { return }
-            readyTimerTask?.cancel()
-            readyTimerTask = nil
+            readyTimerTask?.cancel(); readyTimerTask = nil
             setPhase(.finished)
             lastControl = "已完成（采集 \(previews.count) 帧）"
             isFinished = true

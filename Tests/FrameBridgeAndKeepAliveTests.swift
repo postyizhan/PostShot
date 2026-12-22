@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import Network
 import UIKit
 import XCTest
 @testable import PostShot
@@ -27,6 +28,56 @@ private final class TestClock: @unchecked Sendable {
 /// Deterministic regression tests for `FrameBridgeServer` background-switch countdown recursion,
 /// unexpected disconnect handling, and `KeepAlivePolicy` transitions.
 final class FrameBridgeAndKeepAliveTests: XCTestCase {
+
+    @MainActor
+    func testMarkBroadcastStartingClearedByStartedEvent() {
+        let suite = makeDefaults()
+        defer { removeDefaults(suite) }
+        let clock = TestClock(10.0)
+        let server = FrameBridgeServer(
+            defaults: suite.defaults, isHostForeground: true, clock: { clock.now }
+        )
+        defer { server.stop() }
+
+        server.markBroadcastStarting(timeout: 15)
+        XCTAssertEqual(server.capturePhase, .starting)
+        server.handleEvent(.connected)
+        XCTAssertEqual(server.capturePhase, .starting)
+
+        let started = server.gateBox.startBroadcast(at: clock.now)
+        server.handleEvent(.started(sessionID: started.sessionID, readyAt: started.readyAt))
+        XCTAssertEqual(server.capturePhase, .waitingForSwitch)
+
+        server.cancelStartingIfPending()
+        XCTAssertEqual(server.capturePhase, .waitingForSwitch)
+    }
+
+    @MainActor
+    func testCancelStartingRestoresPreviousReadyOrFinishedPhase() {
+        let suite = makeDefaults()
+        defer { removeDefaults(suite) }
+        let clock = TestClock(20.0)
+        let server = FrameBridgeServer(
+            defaults: suite.defaults, isHostForeground: false, clock: { clock.now }
+        )
+        defer { server.stop() }
+
+        server.markBroadcastStarting(timeout: 15)
+        XCTAssertEqual(server.capturePhase, .starting)
+        server.cancelStartingIfPending()
+        XCTAssertEqual(server.capturePhase, .ready)
+
+        let started = server.gateBox.startBroadcast(at: clock.now)
+        server.handleEvent(.started(sessionID: started.sessionID, readyAt: started.readyAt))
+        XCTAssertTrue(server.gateBox.finishBroadcast(matchingSessionID: started.sessionID))
+        server.handleEvent(.control(sessionID: started.sessionID, text: "finished 0"))
+        XCTAssertEqual(server.capturePhase, .finished)
+
+        server.markBroadcastStarting(timeout: 15)
+        XCTAssertEqual(server.capturePhase, .starting)
+        server.cancelStartingIfPending()
+        XCTAssertEqual(server.capturePhase, .finished)
+    }
 
     @MainActor
     func testForegroundStartThenBackgroundSwitchZeroDelayDoesNotCrashAndOpensRecording() {
@@ -306,6 +357,15 @@ final class FrameBridgeAndKeepAliveTests: XCTestCase {
         XCTAssertTrue(policy.shouldRun(at: 500.0))
         policy.setAlwaysOn(false)
         XCTAssertFalse(policy.shouldRun(at: 500.0))
+    }
+
+    func testTransportAddressInUseRetryBackoffSchedule() {
+        let expected: [TimeInterval] = [0.25, 0.5, 1.0, 1.5]
+        for (attempt, delay) in expected.enumerated() {
+            XCTAssertEqual(FrameBridgeTransport.retryDelay(for: .posix(.EADDRINUSE), attempt: attempt), delay)
+        }
+        XCTAssertNil(FrameBridgeTransport.retryDelay(for: .posix(.EADDRINUSE), attempt: expected.count))
+        XCTAssertNil(FrameBridgeTransport.retryDelay(for: .posix(.EACCES), attempt: 0))
     }
 
     // MARK: - Helpers

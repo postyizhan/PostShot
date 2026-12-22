@@ -29,15 +29,15 @@ struct CaptureShutterButton: View {
                 .scaleEffect(isPressed ? 0.9 : 1)
             BroadcastPickerButton(
                 extensionBundleID: extensionBundleID,
-                accessibilityLabel: style == .idle ? "开始录屏" : "停止录屏",
+                accessibilityLabel: canStartBroadcast ? "开始录屏" : "停止录屏",
                 onPressChange: { pressed in
                     isPressed = pressed
-                    if pressed && style == .idle {
+                    if pressed && canStartBroadcast {
                         onShutterPressed()
                     }
                 },
                 onActivate: {
-                    if style == .idle {
+                    if canStartBroadcast {
                         onShutterPressed()
                     }
                 }
@@ -57,7 +57,7 @@ struct CaptureShutterButton: View {
 
     private var breathingHalo: some View {
         Circle()
-            .fill(Color.red.opacity(0.14))
+            .fill(tint.opacity(0.14))
             .frame(width: diameter + haloInset, height: diameter + haloInset)
             .scaleEffect(breathe ? 1.0 : 0.86)
             .opacity(breathing ? 1 : 0)
@@ -99,10 +99,12 @@ struct CaptureShutterButton: View {
 
     private var coreCornerRadius: CGFloat { style == .stop ? 10 : 46 }
 
+    private var canStartBroadcast: Bool { style == .idle || style == .starting }
+
     private var coreFill: Color {
         switch style {
         case .idle: return isEnabled ? DesignTokens.ink : DesignTokens.ink.opacity(0.25)
-        case .stop, .countdown: return tint
+        case .starting, .stop, .countdown: return tint
         case .processing: return .clear
         }
     }

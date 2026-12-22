@@ -29,15 +29,25 @@ final class FrameBridgeTransport: @unchecked Sendable {
     private var listener: NWListener?
     private var sessions: [ObjectIdentifier: SessionEntry] = [:]
     private var isListeningRequested = false
+    private var retryAttempt = 0
+    private var retryWorkItem: DispatchWorkItem?
     private var store: CaptureFrameStore?
     private var gateBox: CaptureStartGateBox?
     private var onEvent: (@Sendable (Event) -> Void)?
+
+    private static let retryDelays: [TimeInterval] = [0.25, 0.5, 1.0, 1.5]
+
+    static func retryDelay(for error: NWError, attempt: Int) -> TimeInterval? {
+        guard case .posix(.EADDRINUSE) = error, attempt >= 0, attempt < retryDelays.count else { return nil }
+        return retryDelays[attempt]
+    }
 
     init(clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.clock = clock
     }
 
     deinit {
+        retryWorkItem?.cancel()
         listener?.cancel()
         sessions.values.forEach { $0.conn.cancel() }
     }
@@ -49,6 +59,7 @@ final class FrameBridgeTransport: @unchecked Sendable {
     ) {
         queue.async { [weak self] in
             guard let self else { return }
+            self.cancelRetry()
             self.isListeningRequested = true
             self.store = store
             self.gateBox = gateBox
@@ -60,6 +71,7 @@ final class FrameBridgeTransport: @unchecked Sendable {
     func ensureListening() {
         queue.async { [weak self] in
             guard let self, self.isListeningRequested else { return }
+            self.cancelRetry()
             self.startListenerIfNeeded()
         }
     }
@@ -67,6 +79,7 @@ final class FrameBridgeTransport: @unchecked Sendable {
     func stop() {
         queue.async {
             self.isListeningRequested = false
+            self.cancelRetry()
             self.listener?.cancel()
             self.listener = nil
             let activeIDs = Array(self.sessions.keys)
@@ -74,6 +87,12 @@ final class FrameBridgeTransport: @unchecked Sendable {
                 self.cleanupConnection(id: id, reason: "监听已停止")
             }
         }
+    }
+
+    private func cancelRetry() {
+        retryWorkItem?.cancel()
+        retryWorkItem = nil
+        retryAttempt = 0
     }
 
     func flushStagedFrame(
@@ -110,6 +129,7 @@ final class FrameBridgeTransport: @unchecked Sendable {
         do {
             let params = NWParameters.tcp
             params.acceptLocalOnly = true
+            params.allowLocalEndpointReuse = true
             let newListener = try NWListener(using: params, on: NWEndpoint.Port(rawValue: FrameBridge.port)!)
             self.listener = newListener
             onEvent(.state("启动中…"))
@@ -117,13 +137,14 @@ final class FrameBridgeTransport: @unchecked Sendable {
                 guard let self, let newListener, self.listener === newListener else { return }
                 switch state {
                 case .ready:
+                    self.cancelRetry()
                     onEvent(.state("监听中 (127.0.0.1:\(FrameBridge.port))"))
                 case .waiting(let err):
                     onEvent(.state("等待网络就绪：\(err.localizedDescription)"))
                 case .failed(let err):
                     self.listener = nil
                     newListener.cancel()
-                    onEvent(.error(diagnostic: "监听失败：\(err.localizedDescription)", message: "录制监听启动失败"))
+                    self.handleListenerFailure(err, onEvent: onEvent)
                 case .cancelled:
                     self.listener = nil
                     onEvent(.state("已停止"))
@@ -139,6 +160,21 @@ final class FrameBridgeTransport: @unchecked Sendable {
             self.listener = nil
             onEvent(.error(diagnostic: "无法创建监听：\(error.localizedDescription)", message: "无法创建录制服务"))
         }
+    }
+
+    private func handleListenerFailure(_ err: NWError, onEvent: @escaping @Sendable (Event) -> Void) {
+        if isListeningRequested, let delay = Self.retryDelay(for: err, attempt: retryAttempt) {
+            retryAttempt += 1
+            onEvent(.state("端口释放中，正在重试 (\(retryAttempt))…"))
+            let work = DispatchWorkItem { [weak self] in
+                self?.retryWorkItem = nil
+                self?.startListenerIfNeeded()
+            }
+            retryWorkItem = work
+            queue.asyncAfter(deadline: .now() + delay, execute: work)
+            return
+        }
+        onEvent(.error(diagnostic: "监听失败：\(err.localizedDescription)", message: "录制监听启动失败"))
     }
 
     private func accept(

@@ -13,6 +13,16 @@ final class CaptureStudioStateTests: XCTestCase {
         XCTAssertEqual(state.tint, .neutral)
     }
 
+    func testStartingShowsAttentionBreathingShutterWithoutActiveBroadcast() {
+        let state = CaptureStudioState.make(phase: .starting, frameCount: 0, isProcessing: false)
+        XCTAssertEqual(state.shutter, .starting)
+        XCTAssertEqual(state.tint, .attention)
+        XCTAssertTrue(state.showsBreathingRing)
+        XCTAssertFalse(state.isBroadcastActive)
+        XCTAssertEqual(state.steps, [.active, .pending, .pending])
+        XCTAssertEqual(state.headline, "等待系统开录…")
+    }
+
     func testRecordingShowsStopShutterBreathingAndFrameCount() {
         let state = CaptureStudioState.make(phase: .recording, frameCount: 37, isProcessing: false)
         XCTAssertEqual(state.shutter, .stop)

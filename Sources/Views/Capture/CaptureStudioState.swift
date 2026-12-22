@@ -14,6 +14,7 @@ enum CaptureStepStatus: Equatable {
 /// Shape rendered inside the shutter ring.
 enum CaptureShutterStyle: Equatable {
     case idle
+    case starting
     case stop
     case countdown(Int)
     case processing
@@ -37,6 +38,8 @@ struct CaptureStudioState: Equatable {
         switch phase {
         case .ready:
             return idle(headline: "准备录制", detail: "边滚动边录屏，停止后自动拼成长图", tint: .neutral)
+        case .starting:
+            return starting()
         case .error(let message):
             return idle(headline: "连接异常", detail: message, tint: .failure)
         case .finished:
@@ -52,6 +55,15 @@ struct CaptureStudioState: Equatable {
         CaptureStudioState(
             headline: headline, detail: detail, tint: tint, shutter: .idle,
             steps: [.active, .pending, .pending], isBroadcastActive: false, showsBreathingRing: false
+        )
+    }
+
+    private static func starting() -> CaptureStudioState {
+        CaptureStudioState(
+            headline: "等待系统开录…",
+            detail: "在弹出面板中点击「开始直播」，倒计时结束自动连接",
+            tint: .attention, shutter: .starting,
+            steps: [.active, .pending, .pending], isBroadcastActive: false, showsBreathingRing: true
         )
     }
 
