@@ -73,6 +73,8 @@ struct StitchEditorView: View {
             .overlay(alignment: .top) { toastOverlay }
             .overlay(alignment: .bottom) { bottomFloatingBar }
             .toolbar(.hidden, for: .navigationBar).toolbar(.hidden, for: .tabBar)
+            .interactiveDismissDisabled(mode == .edit)
+            .background(NavigationInteractiveDismissBlocker(isDisabled: mode == .edit))
             .modifier(EditorObserverModifier(
                 isEditMode: mode == .edit, editTab: editTab, cropTab: cropTab, activeMarkupTool: activeMarkupTool,
                 model: model, markup: markup,

@@ -2,6 +2,7 @@
 import XCTest
 import CoreGraphics
 import SwiftUI
+import UIKit
 @testable import PostShot
 
 /// Validates `SegmentSpan` geometry, `StitchEngine` span reporting, and normalized markup state.
@@ -335,5 +336,53 @@ final class EditorMarkupAndSpanTests: XCTestCase {
         let insetPath = insetShape.path(in: rect)
         XCTAssertFalse(insetPath.contains(CGPoint(x: 2, y: 2)))
         XCTAssertTrue(insetPath.contains(CGPoint(x: 180, y: 100)))
+    }
+
+    @MainActor
+    func testMarkupGestureArbitrationAllowsOnlyEnclosingScrollViewAndBlocksNavPan() {
+        let outerContainer = UIView()
+        let scrollView = UIScrollView()
+        let drawView = UIView()
+        outerContainer.addSubview(scrollView)
+        scrollView.addSubview(drawView)
+
+        XCTAssertTrue(
+            MarkupGestureArbitration.shouldRecognizeSimultaneously(
+                drawView: drawView,
+                with: scrollView.panGestureRecognizer
+            )
+        )
+        XCTAssertFalse(
+            MarkupGestureArbitration.shouldBeRequiredToFail(
+                drawView: drawView,
+                by: scrollView.panGestureRecognizer
+            )
+        )
+
+        if let pinch = scrollView.pinchGestureRecognizer {
+            XCTAssertTrue(MarkupGestureArbitration.shouldRecognizeSimultaneously(drawView: drawView, with: pinch))
+            XCTAssertFalse(MarkupGestureArbitration.shouldBeRequiredToFail(drawView: drawView, by: pinch))
+        }
+
+        let navPan = UIPanGestureRecognizer()
+        let edgePan = UIScreenEdgePanGestureRecognizer()
+        let externalPinch = UIPinchGestureRecognizer()
+        let externalTap = UITapGestureRecognizer()
+        outerContainer.addGestureRecognizer(navPan)
+        outerContainer.addGestureRecognizer(edgePan)
+        outerContainer.addGestureRecognizer(externalPinch)
+        outerContainer.addGestureRecognizer(externalTap)
+
+        for blockingGesture in [navPan, edgePan, externalPinch] {
+            XCTAssertFalse(
+                MarkupGestureArbitration.shouldRecognizeSimultaneously(drawView: drawView, with: blockingGesture)
+            )
+            XCTAssertTrue(
+                MarkupGestureArbitration.shouldBeRequiredToFail(drawView: drawView, by: blockingGesture)
+            )
+        }
+
+        XCTAssertFalse(MarkupGestureArbitration.shouldRecognizeSimultaneously(drawView: drawView, with: externalTap))
+        XCTAssertFalse(MarkupGestureArbitration.shouldBeRequiredToFail(drawView: drawView, by: externalTap))
     }
 }

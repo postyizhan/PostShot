@@ -78,7 +78,20 @@ struct MarkupGestureCaptureView: UIViewRepresentable {
             _ gestureRecognizer: UIGestureRecognizer,
             shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
         ) -> Bool {
-            otherGestureRecognizer is UIPinchGestureRecognizer || otherGestureRecognizer is UIPanGestureRecognizer
+            MarkupGestureArbitration.shouldRecognizeSimultaneously(
+                drawView: gestureRecognizer.view,
+                with: otherGestureRecognizer
+            )
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            MarkupGestureArbitration.shouldBeRequiredToFail(
+                drawView: gestureRecognizer.view,
+                by: otherGestureRecognizer
+            )
         }
 
         @objc func handleDraw(_ gesture: SingleFingerDrawRecognizer) {
@@ -167,5 +180,117 @@ final class SingleFingerDrawRecognizer: UIGestureRecognizer {
         let w = max(1, view.bounds.width)
         let h = max(1, view.bounds.height)
         return CGPoint(x: min(1, max(0, loc.x / w)), y: min(1, max(0, loc.y / h)))
+    }
+}
+
+/// Restricts simultaneous recognition to the nearest enclosing `UIScrollView` so drawing never triggers navigation pop/zoom-dismiss.
+@MainActor
+enum MarkupGestureArbitration {
+    static func enclosingScrollView(for view: UIView?) -> UIScrollView? {
+        var current = view?.superview
+        while let candidate = current {
+            if let scrollView = candidate as? UIScrollView { return scrollView }
+            current = candidate.superview
+        }
+        return nil
+    }
+
+    static func shouldRecognizeSimultaneously(drawView: UIView?, with other: UIGestureRecognizer) -> Bool {
+        guard let scrollView = enclosingScrollView(for: drawView) else { return false }
+        return other === scrollView.panGestureRecognizer || other === scrollView.pinchGestureRecognizer
+    }
+
+    static func shouldBeRequiredToFail(drawView: UIView?, by other: UIGestureRecognizer) -> Bool {
+        if let scrollView = enclosingScrollView(for: drawView),
+           other === scrollView.panGestureRecognizer || other === scrollView.pinchGestureRecognizer {
+            return false
+        }
+        return other is UIPanGestureRecognizer || other is UIPinchGestureRecognizer
+    }
+}
+
+/// Disables `UINavigationController` interactive pop and zoom-dismiss gestures while editing is active.
+struct NavigationInteractiveDismissBlocker: UIViewControllerRepresentable {
+    var isDisabled: Bool
+
+    func makeUIViewController(context: Context) -> BlockerViewController {
+        let vc = BlockerViewController()
+        vc.view.isUserInteractionEnabled = false
+        vc.view.backgroundColor = .clear
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: BlockerViewController, context: Context) {
+        uiViewController.updateBlocking(isDisabled)
+    }
+
+    static func dismantleUIViewController(_ uiViewController: BlockerViewController, coordinator: ()) {
+        uiViewController.restoreGestures()
+    }
+
+    final class BlockerViewController: UIViewController {
+        private final class WeakGestureBox {
+            weak var gesture: UIGestureRecognizer?
+            init(_ gesture: UIGestureRecognizer) { self.gesture = gesture }
+        }
+
+        private var disabledGestures: [WeakGestureBox] = []
+        private var isBlocking = false
+
+        func updateBlocking(_ disabled: Bool) {
+            isBlocking = disabled
+            applyState()
+        }
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            applyState()
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            applyState()
+        }
+
+        override func willMove(toParent parent: UIViewController?) {
+            if parent == nil { restoreGestures() }
+            super.willMove(toParent: parent)
+        }
+
+        private func applyState() {
+            guard isBlocking else {
+                restoreGestures()
+                return
+            }
+            guard let nav = navigationController else { return }
+            for gesture in collectCandidateGestures(from: nav) where gesture.isEnabled {
+                disabledGestures.append(WeakGestureBox(gesture))
+                gesture.isEnabled = false
+            }
+        }
+
+        private func collectCandidateGestures(from nav: UINavigationController) -> [UIGestureRecognizer] {
+            var unique: [UIGestureRecognizer] = []
+            func appendUnique(_ gesture: UIGestureRecognizer?) {
+                guard let gesture, !unique.contains(where: { $0 === gesture }) else { return }
+                unique.append(gesture)
+            }
+            appendUnique(nav.interactivePopGestureRecognizer)
+            if #available(iOS 26.0, *) {
+                appendUnique(nav.interactiveContentPopGestureRecognizer)
+            }
+            for g in nav.view.gestureRecognizers ?? [] where g is UIPanGestureRecognizer || g is UIPinchGestureRecognizer {
+                appendUnique(g)
+            }
+            for g in nav.topViewController?.view?.gestureRecognizers ?? [] where g is UIPanGestureRecognizer {
+                appendUnique(g)
+            }
+            return unique
+        }
+
+        func restoreGestures() {
+            for box in disabledGestures { box.gesture?.isEnabled = true }
+            disabledGestures.removeAll()
+        }
     }
 }
