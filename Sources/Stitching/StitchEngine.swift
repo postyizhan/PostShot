@@ -86,6 +86,8 @@ final class StitchEngine: @unchecked Sendable {
         var backfill: FrameBackfillSource? = nil
         var autoDetectScrollDirection: Bool = true
         var allowAutoReorder: Bool = false
+        /// Enables greedy keyframe thinning when adjacent recording frames overlap heavily.
+        var preferSparseKeyframes: Bool = false
     }
 
     enum StitchError: Error {

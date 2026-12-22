@@ -48,6 +48,34 @@ extension StitchGraphResolver {
         return ([], 0)
     }
 
+    static func farthestDirectMatch(
+        from anchor: Node, startingAt index: Int, initial: KeptNode, nodes: [Node], ctx: Context
+    ) -> (target: Int, kept: KeptNode)? {
+        guard ctx.options.preferSparseKeyframes,
+              ctx.canonicalSize.height > 0,
+              initial.overlap > Int(Float(ctx.canonicalSize.height) * 0.48),
+              index + 1 < nodes.count else { return nil }
+        let minSafeOverlap = Int(Float(ctx.canonicalSize.height) * 0.22)
+        let sweetSpotOverlap = Int(Float(ctx.canonicalSize.height) * 0.35)
+        let upper = min(nodes.count - 1, index + 12)
+        var bestTarget = index
+        var bestKept = initial
+        for probe in (index + 1)...upper {
+            let res = matchPair(anchor, nodes[probe], ctx.options.detectorConfig)
+            switch res.status {
+            case .duplicate:
+                bestTarget = probe
+            case .matched where res.bestScore >= 0.70 && res.overlap >= minSafeOverlap:
+                bestTarget = probe
+                bestKept = KeptNode(node: nodes[probe], overlap: res.overlap)
+                if res.overlap <= sweetSpotOverlap { return (bestTarget, bestKept) }
+            default:
+                return bestTarget > index ? (bestTarget, bestKept) : nil
+            }
+        }
+        return bestTarget > index ? (bestTarget, bestKept) : nil
+    }
+
     static func loadPoolNode(at poolIndex: Int, ctx: Context) -> Node? {
         guard let raw = ctx.options.backfill?.loadFrame(poolIndex),
               let cropped = try? ImageNormalizer.crop(raw, topFraction: ctx.options.topCropFraction, bottomFraction: ctx.options.bottomCropFraction),

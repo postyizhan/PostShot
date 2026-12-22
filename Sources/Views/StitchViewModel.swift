@@ -104,19 +104,10 @@ final class StitchViewModel {
     /// Loads sparse primary keyframes from `CaptureFrameStore` while retaining the full disk pool
     /// so `StitchEngine` can backfill intermediate frames on demand.
     func loadFromStore(_ store: CaptureFrameStore) async {
-        let outcome = await Task.detached(priority: .userInitiated) {
-            let indices = store.selectPrimaryIndices()
-            var loaded: [SelectedImage] = [], failedIndices: [Int] = []
-            for (pos, poolIdx) in indices.enumerated() {
-                do {
-                    var item = try store.loadSelectedImage(at: poolIdx)
-                    item.poolIndex = poolIdx; loaded.append(item)
-                } catch { failedIndices.append(pos) }
-            }
-            return (loaded, failedIndices)
-        }.value
+        let indices = await Task.detached(priority: .userInitiated) { store.selectPrimaryIndices() }.value
+        let outcome = await store.loadSelectedImages(at: indices, maxConcurrency: 4)
         isRecordingSource = true; recordingStore = store; stitchNotice = nil
-        applyLoadedFrames(outcome.0, failedIndices: outcome.1, prefix: "采集帧")
+        applyLoadedFrames(outcome.loaded, failedIndices: outcome.failedIndices, prefix: "采集帧")
     }
 
     private func applyLoadedFrames(_ loaded: [SelectedImage], failedIndices: [Int], prefix: String) {
@@ -206,6 +197,7 @@ final class StitchViewModel {
         options.removeScrollIndicator = removeScrollIndicator
         options.autoDetectScrollDirection = true; options.allowAutoReorder = !isRecordingSource
         options.maxTrailingOutliers = isRecordingSource ? 12 : nil
+        options.preferSparseKeyframes = isRecordingSource
         if let store = recordingStore {
             let indices = images.compactMap(\.poolIndex)
             if indices.count == images.count {

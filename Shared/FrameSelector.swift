@@ -207,9 +207,9 @@ enum FrameSelector {
         matchThreshold: Float
     ) -> Bool {
         guard minScrollFraction.isFinite, matchThreshold.isFinite else { return false }
-        let clampedFraction = max(0, min(minScrollFraction, 0.45))
+        let clampedFraction = max(0, min(minScrollFraction, 0.62))
         let maxShift = Int((Float(grid.totalRows) * clampedFraction).rounded(.down))
-        guard maxShift >= 1, grid.rowCount > maxShift + 4 else { return false }
+        guard maxShift >= 1, grid.rowCount > maxShift + 8 else { return false }
         let down = minShiftedDiff(movingUp: current, reference: last, grid: grid, maxShift: maxShift)
         let up = minShiftedDiff(movingUp: last, reference: current, grid: grid, maxShift: maxShift)
         let best = down.bestDiff <= up.bestDiff ? down : up

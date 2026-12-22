@@ -5,7 +5,7 @@ import CoreGraphics
 import ImageIO
 
 /// An image the user selected for stitching, identified for reordering/deletion in the strip.
-struct SelectedImage: Identifiable, Equatable {
+struct SelectedImage: Identifiable, Equatable, Sendable {
     let id = UUID()
     /// Full-resolution decoded image used for stitching.
     let cgImage: CGImage

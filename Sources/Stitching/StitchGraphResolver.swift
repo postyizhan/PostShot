@@ -107,7 +107,8 @@ enum StitchGraphResolver {
     private static func orientInputs(
         images: [CGImage], rawImages: [CGImage]?, poolIndices: [Int]?, ctx: Context
     ) -> Result<(nodes: [Node], orderAdjustment: OrderAdjustment, resolvedOrder: [Int]), StitchEngine.StitchError> {
-        let identity = Array(0..<images.count), rawBuffers = images.map { PixelBuffer.from($0) }
+        let identity = Array(0..<images.count)
+        let rawBuffers = IndexedSlotBuffer<PixelBuffer?>.map(images) { PixelBuffer.from($0) }
         var order = identity, adjustment: OrderAdjustment = .none
         if ctx.options.autoDetectScrollDirection {
             let analysis = ScrollDirectionResolver.analyze(buffers: rawBuffers, poolIndices: poolIndices, options: ctx.options, canonicalSize: ctx.canonicalSize)
@@ -200,8 +201,17 @@ enum StitchGraphResolver {
         while state.index < nodes.count {
             switch connect(from: nodes[state.anchor], to: nodes[state.index], ctx: ctx) {
             case .connected(let segs, let added):
-                state.items.append(contentsOf: segs); state.backfilled += added
-                state.anchor = state.index; state.index += 1
+                if added == 0, segs.count == 1, ctx.options.preferSparseKeyframes,
+                   let jumped = farthestDirectMatch(
+                       from: nodes[state.anchor], startingAt: state.index, initial: segs[0], nodes: nodes, ctx: ctx
+                   ) {
+                    state.items.append(jumped.kept)
+                    state.anchor = jumped.target
+                    state.index = jumped.target + 1
+                } else {
+                    state.items.append(contentsOf: segs); state.backfilled += added
+                    state.anchor = state.index; state.index += 1
+                }
             case .failed(let directResult):
                 if let error = handleStepFailure(directResult: directResult, state: &state, nodes: nodes, buffers: buffers, maxSkip: maxSkip, trailingMaxSkip: trailingMaxSkip, ctx: ctx) {
                     return .failure(error)

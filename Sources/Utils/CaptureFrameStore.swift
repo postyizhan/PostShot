@@ -115,43 +115,62 @@ final class CaptureFrameStore: @unchecked Sendable {
         return try ImageDecoder.decode(data)
     }
 
+    /// Decodes `indices` concurrently with bounded parallelism, preserving input order and `poolIndex`.
+    func loadSelectedImages(
+        at indices: [Int], maxConcurrency: Int = 4
+    ) async -> (loaded: [SelectedImage], failedIndices: [Int]) {
+        guard !indices.isEmpty else { return ([], []) }
+        let limit = min(max(1, maxConcurrency), indices.count)
+        let slots = await withTaskGroup(of: (Int, Result<SelectedImage, Error>).self) { group in
+            for pos in 0..<limit {
+                let poolIdx = indices[pos]
+                group.addTask(priority: .userInitiated) { [self] in (pos, self.decodeResult(poolIndex: poolIdx)) }
+            }
+            var next = limit, buffer = [Result<SelectedImage, Error>?](repeating: nil, count: indices.count)
+            for await (pos, outcome) in group {
+                buffer[pos] = outcome
+                if next < indices.count {
+                    let submitPos = next, poolIdx = indices[submitPos]; next += 1
+                    group.addTask(priority: .userInitiated) { [self] in (submitPos, self.decodeResult(poolIndex: poolIdx)) }
+                }
+            }
+            return buffer
+        }
+        var loaded: [SelectedImage] = [], failed: [Int] = []
+        for (pos, slot) in slots.enumerated() {
+            if case .success(let item) = slot { loaded.append(item) } else { failed.append(pos) }
+        }
+        return (loaded, failed)
+    }
+
+    private func decodeResult(poolIndex: Int) -> Result<SelectedImage, Error> {
+        Result { var item = try loadSelectedImage(at: poolIndex); item.poolIndex = poolIndex; return item }
+    }
+
     /// Selects a sparse primary keyframe subset (~`strideFraction` scroll per step) from the dense
     /// pool while keeping intermediate frames on disk for `StitchEngine` gap backfill.
     /// Automatically trims trailing app-switcher / off-app transition signatures before selection.
-    func selectPrimaryIndices(strideFraction: Float = 0.24) -> [Int] {
-        lock.lock()
-        let snapshot = entries
-        lock.unlock()
-        let trimmedCount = Self.trimmedSessionEndCount(signatures: snapshot.map(\.signature))
-        let active = Array(snapshot.prefix(trimmedCount))
+    func selectPrimaryIndices(strideFraction: Float = 0.55) -> [Int] {
+        lock.lock(); let snapshot = entries; lock.unlock()
+        let active = Array(snapshot.prefix(Self.trimmedSessionEndCount(signatures: snapshot.map(\.signature))))
         guard active.count > 2 else { return active.map(\.index) }
-
+        let sigs = active.map(\.signature), idxs = active.map(\.index)
+        if let chosen = CapturePrimarySelector.selectPrimaryIndices(signatures: sigs, indices: idxs, strideFraction: strideFraction) {
+            return chosen
+        }
         var cfg = FrameSelector.Config()
-        cfg.minInterval = 0
-        cfg.minScrollFraction = strideFraction
-        cfg.maxFrames = active.count
+        cfg.minInterval = 0; cfg.minScrollFraction = strideFraction
+        cfg.settleInterval = .infinity; cfg.settledMinScrollFraction = strideFraction; cfg.maxFrames = active.count
         let selector = FrameSelector.Engine(config: cfg)
-
         var chosen: [Int] = []
-        for (step, entry) in active.enumerated() {
-            if selector.consider(entry.signature, at: TimeInterval(step)).isKeep {
-                chosen.append(entry.index)
-            }
+        for (step, entry) in active.enumerated() where selector.consider(entry.signature, at: TimeInterval(step)).isKeep {
+            chosen.append(entry.index)
         }
         if let last = active.last, chosen.last != last.index {
-            if let prevIdx = chosen.last {
-                let prevSig = snapshot[prevIdx].signature
-                if FrameSelector.meanAbsDiff(prevSig, last.signature) >= cfg.duplicateThreshold {
-                    chosen.append(last.index)
-                }
-            } else {
-                chosen.append(last.index)
-            }
+            let needsTail = chosen.last.map { FrameSelector.meanAbsDiff(snapshot[$0].signature, last.signature) >= cfg.duplicateThreshold } ?? true
+            if needsTail { chosen.append(last.index) }
         }
-        if chosen.count < 2 {
-            return [active[0].index, active[active.count - 1].index]
-        }
-        return chosen
+        return chosen.count < 2 ? [active[0].index, active[active.count - 1].index] : chosen
     }
 
     /// Pure detector that returns the session prefix length after excluding trailing off-app

@@ -2,6 +2,39 @@
 import CoreGraphics
 import Foundation
 
+/// Lock-protected fixed-size slot collector for Swift-6-safe `DispatchQueue.concurrentPerform` writes.
+final class IndexedSlotBuffer<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var slots: [T?]
+
+    init(count: Int) {
+        self.slots = Array(repeating: nil, count: max(0, count))
+    }
+
+    func set(_ value: T, at index: Int) {
+        lock.lock()
+        slots[index] = value
+        lock.unlock()
+    }
+
+    func snapshot() -> [T?] {
+        lock.lock()
+        defer { lock.unlock() }
+        return slots
+    }
+
+    static func map<Input: Sendable, Output: Sendable>(
+        _ items: [Input], parallelThreshold: Int = 4, _ transform: @Sendable (Input) -> Output
+    ) -> [Output] {
+        guard items.count >= parallelThreshold else { return items.map(transform) }
+        let buffer = IndexedSlotBuffer<Output>(count: items.count)
+        DispatchQueue.concurrentPerform(iterations: items.count) { idx in
+            buffer.set(transform(items[idx]), at: idx)
+        }
+        return buffer.snapshot().compactMap { $0 }
+    }
+}
+
 /// Detects fixed UI bars (status bar / nav bar / frosted-glass toolbar / bottom input or tab bar)
 /// across a burst of screenshots so they can be auto-cropped before stitching.
 ///
@@ -50,12 +83,21 @@ enum FixedBarDetector {
     /// when the page has no app nav bar for the detector to find.
     static let recordingStatusBandFloor: Float = 0.065
 
+    /// Returns at most `maxSamples` evenly spaced indices spanning `0...(total - 1)`, always
+    /// including both endpoints when `total > maxSamples`.
+    static func evenSampleIndices(total: Int, maxSamples: Int = 12) -> [Int] {
+        guard total > maxSamples, maxSamples >= 2 else { return Array(0..<max(0, total)) }
+        let last = total - 1
+        return (0..<maxSamples).map { i in (i * last + (maxSamples - 1) / 2) / (maxSamples - 1) }
+    }
+
     /// Crop fractions (top, bottom), 0...maxBandFraction, for `StitchEngine.Options`.
     static func detectFractions(
         _ images: [CGImage], config: Config = Config(), minimumTopFraction: Float = 0
     ) -> (top: Float, bottom: Float) {
-        let buffers = images.compactMap { luminanceBuffer(from: $0) }
-        guard buffers.count == images.count, let first = images.first, first.width > 0 else { return (0, 0) }
+        let sampled = evenSampleIndices(total: images.count).map { images[$0] }
+        let buffers = IndexedSlotBuffer<PixelBuffer?>.map(sampled) { luminanceBuffer(from: $0) }.compactMap { $0 }
+        guard buffers.count == sampled.count, let first = sampled.first, first.width > 0 else { return (0, 0) }
         let aspect = Float(first.height) / Float(first.width)
         return fractions(
             forBuffers: buffers, aspectRatio: aspect, config: config, minimumTopFraction: minimumTopFraction
