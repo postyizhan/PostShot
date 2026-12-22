@@ -7,7 +7,9 @@ import Network
 ///
 /// Uses a serial queue to preserve frame order and caps in-flight PNG frames so TCP backpressure
 /// cannot accumulate unbounded multi-MB payloads inside the extension's ~50 MB memory limit.
-final class FrameBridgeClient {
+/// All mutable state (`connection`, `inFlightFrames`) is strictly serialized on the private serial
+/// `DispatchQueue` `queue`.
+final class FrameBridgeClient: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.postshot.bridge.client", qos: .userInitiated)
     private let maxInFlightFrames = 8
     private var connection: NWConnection?

@@ -232,7 +232,8 @@ struct KeepAlivePolicy: Equatable, Sendable {
             player.scheduleBuffer(
                 cue, at: nil, options: .interrupts, completionCallbackType: .dataPlayedBack
             ) { [weak self] _ in
-                self?.audioQueue.async {
+                guard let self else { return }
+                self.audioQueue.async { [weak self] in
                     guard let self, startedForCue,
                           !self.policy.shouldRun(at: ProcessInfo.processInfo.systemUptime) else { return }
                     self.stopOnQueue()

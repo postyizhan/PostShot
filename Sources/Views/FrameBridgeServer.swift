@@ -13,6 +13,18 @@ enum CapturePhase: Equatable {
     case error(String)
 }
 
+private final class NotificationToken: @unchecked Sendable {
+    private let rawToken: NSObjectProtocol
+
+    init(_ rawToken: NSObjectProtocol) {
+        self.rawToken = rawToken
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(rawToken)
+    }
+}
+
 /// Main-app side of the loopback frame bridge: receives length-prefixed `FrameProtocol` messages
 /// from the broadcast extension, gates pre-switch / countdown / foreground frames via
 /// `CaptureStartGate`, and streams accepted payloads directly into `CaptureFrameStore` on disk.
@@ -60,7 +72,7 @@ final class FrameBridgeServer {
     @ObservationIgnored private let userDefaults: UserDefaults
     @ObservationIgnored private let clock: @Sendable () -> TimeInterval
     @ObservationIgnored private let transport: FrameBridgeTransport
-    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private var observers: [NotificationToken] = []
     @ObservationIgnored private var readyTimerTask: Task<Void, Never>?
     @ObservationIgnored private var eventContinuation: AsyncStream<FrameBridgeTransport.Event>.Continuation?
     @ObservationIgnored private var eventConsumerTask: Task<Void, Never>?
@@ -90,9 +102,6 @@ final class FrameBridgeServer {
         readyTimerTask?.cancel()
         eventContinuation?.finish()
         eventConsumerTask?.cancel()
-        for token in observers {
-            NotificationCenter.default.removeObserver(token)
-        }
     }
 
     func start() {
@@ -132,9 +141,9 @@ final class FrameBridgeServer {
             (UIApplication.didBecomeActiveNotification, true),
         ]
         for (name, isFG) in pairs {
-            observers.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            observers.append(NotificationToken(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.handleForegroundChange(isFG) }
-            })
+            }))
         }
     }
 
