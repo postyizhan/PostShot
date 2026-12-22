@@ -287,11 +287,16 @@ private struct DraggableStickerView: View {
     let onTap: () -> Void
     let onDelete: () -> Void
 
-    @State private var dragStart: CGPoint?
+    @GestureState private var dragTranslation: CGSize = .zero
 
     var body: some View {
         let w = max(1, canvasSize.width), h = max(1, canvasSize.height)
         let fontSize = max(11, sticker.fontSizeFraction * w)
+        let displayPos = TextSticker.clampedPosition(
+            from: sticker.position,
+            translation: dragTranslation,
+            canvasSize: canvasSize
+        )
         return HStack(spacing: 6) {
             Text(sticker.text)
                 .font(.system(size: fontSize, weight: .semibold))
@@ -314,19 +319,23 @@ private struct DraggableStickerView: View {
         .padding(.vertical, sticker.hasBackground ? 7 : 4)
         .background(stickerBackground)
         .shadow(color: Color.black.opacity(0.35), radius: 6, y: 2)
-        .position(CGPoint(x: sticker.position.x * w, y: sticker.position.y * h))
+        .position(CGPoint(x: displayPos.x * w, y: displayPos.y * h))
         .allowsHitTesting(isInteractive)
         .highPriorityGesture(
             DragGesture(coordinateSpace: .named("EditorMarkupOverlaySpace"))
-                .onChanged { value in
-                    guard isInteractive else { return }
-                    if dragStart == nil { dragStart = sticker.position }
-                    guard let start = dragStart else { return }
-                    let nx = start.x + value.translation.width / w
-                    let ny = start.y + value.translation.height / h
-                    sticker.position = CGPoint(x: min(0.96, max(0.04, nx)), y: min(0.96, max(0.04, ny)))
+                .updating($dragTranslation) { value, state, _ in
+                    state = value.translation
                 }
-                .onEnded { _ in dragStart = nil },
+                .onEnded { value in
+                    let finalPos = TextSticker.clampedPosition(
+                        from: sticker.position,
+                        translation: value.translation,
+                        canvasSize: canvasSize
+                    )
+                    if finalPos != sticker.position {
+                        sticker.position = finalPos
+                    }
+                },
             including: isInteractive ? .all : .none
         )
     }

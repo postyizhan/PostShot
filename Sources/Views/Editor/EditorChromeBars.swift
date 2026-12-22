@@ -78,7 +78,7 @@ struct PreviewBottomBar: View {
     }
 }
 
-/// Single-row top action bar in Unified Edit Mode (`取消`, Undo / Redo, always-enabled `完成`).
+/// Single-row top action bar in Unified Edit Mode (`取消`, auto-hiding Undo/Redo capsule, always-enabled `完成`).
 struct EditTopBar: View {
     var hasEdits: Bool
     var canUndo: Bool
@@ -87,6 +87,8 @@ struct EditTopBar: View {
     var onUndo: () -> Void
     var onRedo: () -> Void
     var onDone: () -> Void
+
+    private var showsHistoryCapsule: Bool { canUndo || canRedo }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -105,30 +107,55 @@ struct EditTopBar: View {
 
             Spacer(minLength: 6)
 
-            LiquidGlassGroup(spacing: 8) {
-                HStack(spacing: 8) {
-                    AdaptiveGlassCircleButton(
-                        systemImage: "arrow.uturn.backward",
-                        accessibilityLabel: "撤销",
-                        size: 44,
-                        action: onUndo
-                    )
-                    .disabled(!canUndo)
-
-                    AdaptiveGlassCircleButton(
-                        systemImage: "arrow.uturn.forward",
-                        accessibilityLabel: "重做",
-                        size: 44,
-                        action: onRedo
-                    )
-                    .disabled(!canRedo)
-                }
+            if showsHistoryCapsule {
+                undoRedoCapsule
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
             }
 
             Spacer(minLength: 6)
 
             doneButton
         }
+        .appleAnimation(AppleMotion.snappy, value: showsHistoryCapsule)
+    }
+
+    private var undoRedoCapsule: some View {
+        HStack(spacing: 0) {
+            historyButton(
+                systemImage: "arrow.uturn.backward",
+                accessibilityLabel: "撤销",
+                isEnabled: canUndo,
+                action: onUndo
+            )
+            DockBarDivider()
+            historyButton(
+                systemImage: "arrow.uturn.forward",
+                accessibilityLabel: "重做",
+                isEnabled: canRedo,
+                action: onRedo
+            )
+        }
+        .padding(.horizontal, 4)
+        .frame(height: 44)
+        .liquidGlass(in: Capsule(), interactive: true)
+    }
+
+    private func historyButton(
+        systemImage: String,
+        accessibilityLabel: String,
+        isEnabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(isEnabled ? Color.primary : Color.secondary.opacity(0.4))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(AppleTactileButtonStyle())
+        .disabled(!isEnabled)
+        .accessibilityLabel(accessibilityLabel)
     }
 
     private var doneButton: some View {

@@ -22,20 +22,6 @@ struct RedactSubBar: View {
     @ViewBuilder
     private var manualControls: some View {
         RedactStyleChips(selection: $markup.manualRedactStyle)
-        DockBarDivider()
-        let hasRedactStrokes = markup.strokes.contains { $0.redactStyle != nil }
-        Button {
-            markup.strokes.removeAll { $0.redactStyle != nil }
-        } label: {
-            Image(systemName: "trash")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(hasRedactStrokes ? Color.primary : Color.secondary.opacity(0.45))
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Circle())
-        }
-        .buttonStyle(AppleTactileButtonStyle())
-        .disabled(!hasRedactStrokes)
-        .accessibilityLabel("清空手动打码")
     }
 
     @ViewBuilder

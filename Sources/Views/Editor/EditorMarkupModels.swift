@@ -24,6 +24,19 @@ struct TextSticker: Identifiable, Equatable {
     var hasBackground: Bool
     /// Font size as a fraction of the image width (reference width = 360pt).
     var fontSizeFraction: CGFloat
+
+    /// Computes the clamped normalized `(0.04...0.96)` position after applying a drag translation.
+    static func clampedPosition(
+        from origin: CGPoint,
+        translation: CGSize,
+        canvasSize: CGSize
+    ) -> CGPoint {
+        let width = max(1, canvasSize.width)
+        let height = max(1, canvasSize.height)
+        let nx = origin.x + translation.width / width
+        let ny = origin.y + translation.height / height
+        return CGPoint(x: min(0.96, max(0.04, nx)), y: min(0.96, max(0.04, ny)))
+    }
 }
 
 enum RedactMode: String, CaseIterable, Equatable {

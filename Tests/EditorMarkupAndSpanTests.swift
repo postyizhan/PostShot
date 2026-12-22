@@ -218,6 +218,47 @@ final class EditorMarkupAndSpanTests: XCTestCase {
         XCTAssertFalse(stack.canRedo)
     }
 
+    func testTextStickerClampedPositionTranslatesAndClampsBounds() {
+        let origin = CGPoint(x: 0.5, y: 0.5)
+        let canvas = CGSize(width: 400, height: 800)
+
+        let moved = TextSticker.clampedPosition(
+            from: origin,
+            translation: CGSize(width: 40, height: -160),
+            canvasSize: canvas
+        )
+        XCTAssertEqual(moved.x, 0.6, accuracy: 1e-6)
+        XCTAssertEqual(moved.y, 0.3, accuracy: 1e-6)
+
+        let clampedHigh = TextSticker.clampedPosition(
+            from: origin,
+            translation: CGSize(width: 1000, height: 2000),
+            canvasSize: canvas
+        )
+        XCTAssertEqual(clampedHigh.x, 0.96, accuracy: 1e-6)
+        XCTAssertEqual(clampedHigh.y, 0.96, accuracy: 1e-6)
+
+        let clampedLow = TextSticker.clampedPosition(
+            from: origin,
+            translation: CGSize(width: -1000, height: -2000),
+            canvasSize: canvas
+        )
+        XCTAssertEqual(clampedLow.x, 0.04, accuracy: 1e-6)
+        XCTAssertEqual(clampedLow.y, 0.04, accuracy: 1e-6)
+
+        let unchanged = TextSticker.clampedPosition(from: origin, translation: .zero, canvasSize: canvas)
+        XCTAssertEqual(unchanged, origin)
+
+        let degenerate = TextSticker.clampedPosition(
+            from: origin,
+            translation: CGSize(width: 0.1, height: -0.2),
+            canvasSize: CGSize(width: 0, height: -50)
+        )
+        XCTAssertTrue(degenerate.x.isFinite && degenerate.y.isFinite)
+        XCTAssertEqual(degenerate.x, 0.6, accuracy: 1e-6)
+        XCTAssertEqual(degenerate.y, 0.3, accuracy: 1e-6)
+    }
+
     func testMarkupStateClampsNormalizedStickerAndUndoesInOrder() {
         var state = EditorMarkupState()
         state.addSticker(text: "  重点标注  ", normalizedCenter: CGPoint(x: 1.5, y: -0.4))

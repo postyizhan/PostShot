@@ -115,7 +115,6 @@ struct TextSubBar: View {
 
 struct DrawSubBar: View {
     @Binding var markup: EditorMarkupState
-    @State private var showClearConfirm = false
     private let swatches: [Color] = [.red, .orange, .yellow, .green, .blue]
 
     var body: some View {
@@ -145,28 +144,6 @@ struct DrawSubBar: View {
             DockBarDivider()
 
             BrushWidthChips(brushWidth: $markup.brushWidth)
-
-            DockBarDivider()
-
-            clearButton
-        }
-    }
-
-    private var clearButton: some View {
-        let hasDrawStrokes = markup.strokes.contains { $0.redactStyle == nil }
-        return Button { showClearConfirm = true } label: {
-            Image(systemName: "trash")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(hasDrawStrokes ? Color.primary : Color.secondary.opacity(0.45))
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Circle())
-        }
-        .buttonStyle(AppleTactileButtonStyle())
-        .disabled(!hasDrawStrokes)
-        .accessibilityLabel("清空画笔")
-        .confirmationDialog("清空所有画笔？", isPresented: $showClearConfirm, titleVisibility: .visible) {
-            Button("清空画笔", role: .destructive) { markup.strokes.removeAll { $0.redactStyle == nil } }
-            Button("取消", role: .cancel) {}
         }
     }
 }
