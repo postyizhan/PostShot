@@ -11,6 +11,7 @@ enum PhotoSaver {
     enum PhotoSaverError: Error {
         case authorizationDenied
         case encodingFailed
+        case unsupportedFormat
         case saveFailed(Error)
         /// The user cancelled or denied the system delete-confirmation dialog.
         case deleteCancelled
@@ -139,6 +140,7 @@ enum PhotoSaver {
     // MARK: - Encoding
 
     private static func encodeImage(_ image: CGImage, format: ImageExporter.ImageFormat) throws -> Data {
+        if case .pdf = format { throw PhotoSaverError.unsupportedFormat }
         do {
             return try ImageExporter.export(image, as: format)
         } catch {

@@ -68,11 +68,40 @@ enum DrawBrushStyle: String, CaseIterable, Equatable {
     }
 }
 
+/// Saved beautify appearance parameters shared between the editor and `AppSettings`.
+struct EditorBeautifyPreferences: Equatable, Sendable {
+    var cornerRadius: CGFloat
+    var shadow: Bool
+    var frame: Bool
+    var background: EditorMarkupState.BeautifyBackground
+
+    static let defaultPreset = EditorBeautifyPreferences(
+        cornerRadius: 0,
+        shadow: false,
+        frame: false,
+        background: .dark
+    )
+    static let original = EditorBeautifyPreferences(
+        cornerRadius: 0,
+        shadow: false,
+        frame: false,
+        background: .auto
+    )
+    static let polished = EditorBeautifyPreferences(
+        cornerRadius: 20,
+        shadow: true,
+        frame: true,
+        background: .dark
+    )
+
+    var isOriginal: Bool { cornerRadius == 0 && !shadow && !frame }
+}
+
 /// Non-destructive markup, redaction, and beautify parameters for the editor.
 struct EditorMarkupState: Equatable {
     enum AnnotationKind: Equatable { case stroke, sticker }
 
-    enum BeautifyBackground: String, CaseIterable, Equatable, Identifiable {
+    enum BeautifyBackground: String, CaseIterable, Equatable, Identifiable, Sendable {
         case auto, light, dark
 
         var id: String { rawValue }
@@ -108,6 +137,22 @@ struct EditorMarkupState: Equatable {
 
     var hasActiveAnnotations: Bool {
         !strokes.isEmpty || !stickers.isEmpty || autoRedactRegions.contains(where: \.isEnabled)
+    }
+
+    var beautifyPreferences: EditorBeautifyPreferences {
+        EditorBeautifyPreferences(
+            cornerRadius: beautifyCornerRadius,
+            shadow: beautifyShadow,
+            frame: beautifyFrame,
+            background: beautifyBackground
+        )
+    }
+
+    mutating func applyBeautify(_ preferences: EditorBeautifyPreferences) {
+        beautifyCornerRadius = max(0, preferences.cornerRadius)
+        beautifyShadow = preferences.shadow
+        beautifyFrame = preferences.frame
+        beautifyBackground = preferences.background
     }
 
     /// Computes the corner radius scaled to `canvasSize` relative to `referenceWidth` (360pt),

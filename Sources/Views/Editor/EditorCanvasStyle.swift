@@ -57,31 +57,54 @@ struct EditorCanvasBeautifyModifier: ViewModifier {
         markup.beautifyBackground == .dark || (markup.beautifyBackground == .auto && colorScheme == .dark)
     }
 
+    private var isOriginal: Bool { markup.beautifyPreferences.isOriginal }
+
     private var frameStrokeColor: Color {
-        guard markup.beautifyFrame else { return Color.primary.opacity(0.06) }
+        if isOriginal {
+            return colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08)
+        }
+        guard markup.beautifyFrame else {
+            return colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.08)
+        }
         return (markup.beautifyShadow && isDarkBackdrop)
             ? Color.white.opacity(0.22)
             : Color.primary.opacity(0.18)
     }
 
+    private var primaryShadowColor: Color {
+        if isOriginal {
+            return Color.black.opacity(colorScheme == .dark ? 0.42 : 0.14)
+        }
+        if markup.beautifyShadow {
+            return Color.black.opacity(isDarkBackdrop ? 0.36 : 0.12)
+        }
+        return Color.black.opacity(colorScheme == .dark ? 0.30 : 0.10)
+    }
+
+    private var primaryShadowRadius: CGFloat {
+        (isOriginal || markup.beautifyShadow) ? 18 : 12
+    }
+
+    private var primaryShadowY: CGFloat {
+        (isOriginal || markup.beautifyShadow) ? 6 : 4
+    }
+
+    private var contactShadowColor: Color {
+        if isOriginal {
+            return Color.black.opacity(colorScheme == .dark ? 0.22 : 0.05)
+        }
+        return Color.black.opacity(markup.beautifyShadow ? 0.06 : 0.03)
+    }
+
     func body(content: Content) -> some View {
-        let shape = ScaledCanvasRoundedRect(baseCornerRadius: markup.beautifyCornerRadius)
-        let shadowAlpha: Double = markup.beautifyShadow ? (isDarkBackdrop ? 0.34 : 0.08) : 0
+        let shape = ScaledCanvasRoundedRect(baseCornerRadius: isOriginal ? 0 : markup.beautifyCornerRadius)
         content
             .clipShape(shape)
             .overlay {
-                shape.strokeBorder(frameStrokeColor, lineWidth: markup.beautifyFrame ? 2 : 0.75)
+                shape.strokeBorder(frameStrokeColor, lineWidth: (!isOriginal && markup.beautifyFrame) ? 2 : 1)
             }
-            .shadow(
-                color: Color.black.opacity(shadowAlpha),
-                radius: markup.beautifyShadow ? 16 : 0,
-                y: markup.beautifyShadow ? 4 : 0
-            )
-            .shadow(
-                color: Color.black.opacity(markup.beautifyShadow ? 0.03 : 0),
-                radius: markup.beautifyShadow ? 2 : 0,
-                y: markup.beautifyShadow ? 1 : 0
-            )
+            .shadow(color: primaryShadowColor, radius: primaryShadowRadius, y: primaryShadowY)
+            .shadow(color: contactShadowColor, radius: 2, y: 1)
             .appleAnimation(AppleMotion.snappy, value: markup.beautifyCornerRadius)
             .appleAnimation(AppleMotion.snappy, value: markup.beautifyShadow)
             .appleAnimation(AppleMotion.snappy, value: markup.beautifyFrame)

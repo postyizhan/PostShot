@@ -71,10 +71,6 @@ enum MarkupExportRenderer {
             ? resolvedShadowBackground(for: baseImage, preference: markup.beautifyBackground)
             : .white
         let isDarkBg = markup.beautifyShadow && isDarkColor(shadowBg)
-        if markup.beautifyShadow {
-            ctx.setFillColor(shadowBg.cgColor)
-            ctx.fill(CGRect(x: 0, y: 0, width: canvasW, height: canvasH))
-        }
         ctx.translateBy(x: 0, y: CGFloat(canvasH)); ctx.scaleBy(x: 1, y: -1)
         UIGraphicsPushContext(ctx)
         defer { UIGraphicsPopContext() }
@@ -178,6 +174,9 @@ private extension MarkupExportRenderer {
         ctx.setFillColor(backgroundColor.cgColor)
         ctx.addPath(roundedPath)
         ctx.fillPath()
+        ctx.restoreGState()
+        ctx.saveGState(); ctx.setBlendMode(.clear)
+        ctx.addPath(roundedPath); ctx.fillPath()
         ctx.restoreGState()
     }
 

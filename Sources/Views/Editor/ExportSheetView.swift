@@ -1,24 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import SwiftUI
 import UIKit
-
-/// Per-export draft options isolated from global `AppSettings`.
-struct ExportDraftOptions: Equatable {
-    var format: ExportFormat
-    var quality: Double
-    var albumName: String
-
-    var albumDisplayName: String { albumName.isEmpty ? "所有照片" : albumName }
-
-    init(format: ExportFormat = .png, quality: Double = 0.85, albumName: String = "") {
-        self.format = format; self.quality = quality; self.albumName = albumName
-    }
-
-    @MainActor
-    init(settings: AppSettings) {
-        self.init(format: settings.defaultExportFormat, quality: settings.exportQuality, albumName: settings.targetAlbumName)
-    }
-}
+import UniformTypeIdentifiers
 
 /// Half/large sheet for configuring export format, quality, target album,
 /// saving to Photos, sharing, and optionally cleaning up source screenshots.
@@ -52,6 +35,8 @@ struct ExportSheetView: View {
     @State private var showAlbumPicker = false
     @State private var shareURL: URL?
     @State private var isShowingShare = false
+    @State private var pdfDocument: PDFExportDocument?
+    @State private var isShowingPDFExporter = false
     @State private var didCleanRecordingCache = false
     @State private var hasHandledShareCompletion = false
     @State private var toastMessage: String?
@@ -93,6 +78,8 @@ struct ExportSheetView: View {
                 }
             }
         }
+        .fileExporter(isPresented: $isShowingPDFExporter, document: pdfDocument, contentType: .pdf,
+                      defaultFilename: "PostShot-\(Int(Date().timeIntervalSince1970))", onCompletion: handlePDFExportResult)
         .onAppear { loadInitialSettings(); if !MarkupExportRenderer.needsRendering(for: markup) { scheduleSizeEstimate() } }
         .onDisappear { estimateTask?.cancel(); renderTask?.cancel(); cleanupShareFile() }
         .onChange(of: draft.format) { isSaved = false; scheduleSizeEstimate() }
@@ -146,8 +133,8 @@ struct ExportSheetView: View {
     private var optionsCard: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("图片格式").font(.subheadline.weight(.medium))
-                Picker("图片格式", selection: $draft.format) { ForEach(ExportFormat.allCases) { Text($0.shortName).tag($0) } }
+                Text("导出格式").font(.subheadline.weight(.medium))
+                Picker("导出格式", selection: $draft.format) { ForEach(ExportFormat.allCases) { Text($0.shortName).tag($0) } }
                     .pickerStyle(.segmented)
             }
             .padding(14)
@@ -155,64 +142,63 @@ struct ExportSheetView: View {
                 Divider().padding(.leading, 14)
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("清晰度").font(.subheadline.weight(.medium))
-                        Spacer()
+                        Text("清晰度").font(.subheadline.weight(.medium)); Spacer()
                         Text("\(Int((draft.quality * 100).rounded()))%").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                     }
                     Slider(value: $draft.quality, in: 0.1...1.0, step: 0.05).tint(DesignTokens.ink)
-                }
-                .padding(14)
+                }.padding(14)
             }
             Divider().padding(.leading, 14)
-            Button { showAlbumPicker = true } label: {
+            if draft.format.supportsPhotoLibrary {
+                Button { showAlbumPicker = true } label: {
+                    HStack {
+                        Text("目标相册").font(.subheadline.weight(.medium)).foregroundStyle(.primary); Spacer()
+                        Text(draft.albumDisplayName).font(.subheadline).foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                    }.padding(14).contentShape(Rectangle())
+                }.buttonStyle(AppleTactileButtonStyle())
+            } else {
                 HStack {
-                    Text("目标相册").font(.subheadline.weight(.medium)).foregroundStyle(.primary)
-                    Spacer()
-                    Text(draft.albumDisplayName).font(.subheadline).foregroundStyle(.secondary)
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                }
-                .padding(14).contentShape(Rectangle())
+                    Text("保存位置").font(.subheadline.weight(.medium)).foregroundStyle(.primary); Spacer()
+                    Text("「文件」App").font(.subheadline).foregroundStyle(.secondary)
+                }.padding(14)
             }
-            .buttonStyle(AppleTactileButtonStyle())
-        }
-        .appleCard()
+        }.clipped().appleCard().appleAnimation(AppleMotion.snappy, value: draft.format)
     }
 
     private var actionButtons: some View {
-        VStack(spacing: 10) {
-            saveButton
+        let disabled = isSaving || isExporting || isPreparingRender || renderErrorMessage != nil
+        let isPDF = !draft.format.supportsPhotoLibrary
+        return VStack(spacing: 10) {
+            primarySaveButton(isPDF: isPDF).disabled(disabled)
             Button { Task { await shareImage() } } label: {
                 HStack(spacing: 8) {
                     if isExporting { ProgressView().controlSize(.small) } else { Image(systemName: "square.and.arrow.up") }
-                    Text(isExporting ? "正在准备分享…" : "分享长图")
+                    Text(isExporting ? "正在准备分享…" : (isPDF ? "分享 PDF" : "分享长图")).contentTransition(.opacity)
                 }
             }
-            .buttonStyle(AppleSecondaryButtonStyle())
-            .disabled(isSaving || isExporting || isPreparingRender || renderErrorMessage != nil)
-        }
+            .buttonStyle(AppleSecondaryButtonStyle()).disabled(disabled)
+        }.appleAnimation(AppleMotion.snappy, value: draft.format)
     }
 
-    private var saveButton: some View {
-        Group {
-            if isSaved {
-                Button { Task { await saveToPhotos() } } label: {
-                    Label("已保存", systemImage: "checkmark")
-                        .font(.body.weight(.semibold)).foregroundStyle(.white)
-                        .frame(maxWidth: .infinity).padding(.vertical, 15).padding(.horizontal, 20)
-                        .background(DesignTokens.success, in: Capsule())
+    @ViewBuilder
+    private func primarySaveButton(isPDF: Bool) -> some View {
+        if isSaved {
+            Button { Task { await performPrimarySave(isPDF: isPDF) } } label: {
+                Label("已保存", systemImage: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity).padding(.vertical, 15).padding(.horizontal, 20)
+                    .background(DesignTokens.success, in: Capsule())
+            }.buttonStyle(AppleTactileButtonStyle()).transition(.opacity)
+        } else {
+            let busyText = isPDF ? "正在生成 PDF…" : "正在保存…"
+            let idleText = isPDF ? "存储到「文件」" : "保存到相册"
+            Button { Task { await performPrimarySave(isPDF: isPDF) } } label: {
+                HStack(spacing: 8) {
+                    if isSaving { ProgressView().tint(DesignTokens.onInk).controlSize(.small) } else { Image(systemName: "square.and.arrow.down") }
+                    Text(isSaving ? busyText : idleText).contentTransition(.opacity)
                 }
-                .buttonStyle(AppleTactileButtonStyle()).transition(.opacity)
-            } else {
-                Button { Task { await saveToPhotos() } } label: {
-                    HStack(spacing: 8) {
-                        if isSaving { ProgressView().tint(DesignTokens.onInk).controlSize(.small) } else { Image(systemName: "square.and.arrow.down") }
-                        Text(isSaving ? "正在保存…" : "保存到相册")
-                    }
-                }
-                .buttonStyle(ApplePrimaryButtonStyle()).transition(.opacity)
-            }
+            }.buttonStyle(ApplePrimaryButtonStyle()).transition(.opacity)
         }
-        .disabled(isSaving || isExporting || isPreparingRender || renderErrorMessage != nil)
     }
 
     private var deleteOriginalsBar: some View {
@@ -245,6 +231,31 @@ struct ExportSheetView: View {
         guard !didInitialize else { return }
         draft = ExportDraftOptions(settings: settings)
         didInitialize = true
+    }
+
+    private func performPrimarySave(isPDF: Bool) async { if isPDF { await savePDFToFiles() } else { await saveToPhotos() } }
+
+    private func savePDFToFiles() async {
+        isSaving = true; defer { isSaving = false }
+        await ensureRenderedImage()
+        if let renderErrorMessage { showToast(renderErrorMessage, isError: true); return }
+        let cgImage = exportImage
+        do {
+            let data = try await Task.detached(priority: .userInitiated) { try ImageExporter.export(cgImage, as: .pdf) }.value
+            pdfDocument = PDFExportDocument(data: data); isShowingPDFExporter = true
+        } catch { showToast("PDF 生成失败：\(error.localizedDescription)", isError: true) }
+    }
+
+    private func handlePDFExportResult(_ result: Result<URL, Error>) {
+        let feedback = FeedbackManager(hapticsEnabled: settings.hapticsEnabled)
+        switch result {
+        case .success:
+            feedback.success(); withAnimation(AppleMotion.snappy) { isSaved = true }
+            showToast(handlePostExportCleanup() ? "已存储 PDF 到「文件」，已清理录屏缓存" : "已存储 PDF 到「文件」")
+        case .failure(let error):
+            if (error as NSError).domain == NSCocoaErrorDomain && (error as NSError).code == NSUserCancelledError { return }
+            feedback.error(); showToast("存储失败：\(error.localizedDescription)", isError: true)
+        }
     }
 
     private func saveToPhotos() async {
@@ -288,6 +299,11 @@ struct ExportSheetView: View {
         let feedback = FeedbackManager(hapticsEnabled: settings.hapticsEnabled)
         if let error { feedback.error(); showToast("分享失败：\(error.localizedDescription)", isError: true); return }
         guard completed else { return }
+        if !draft.format.supportsPhotoLibrary {
+            feedback.success()
+            showToast(handlePostExportCleanup() ? "已导出 PDF，已清理录屏缓存" : "已导出 PDF")
+            return
+        }
         if activityType == .saveToCameraRoll {
             withAnimation(AppleMotion.snappy) { isSaved = true }; feedback.success()
             if handlePostExportCleanup() { showToast("已保存到相册，已清理录屏缓存") }
@@ -339,10 +355,16 @@ struct ExportSheetView: View {
     }
 
     private func prepareExportPreview() async {
-        guard MarkupExportRenderer.needsRendering(for: markup) else { previewThumb = await makePreviewThumb(for: image); return }
+        let baseImage = image
+        guard MarkupExportRenderer.needsRendering(for: markup) else {
+            previewThumb = await Task.detached(priority: .utility) { ImageExporter.makePreviewThumbnail(for: baseImage) }.value
+            return
+        }
         await ensureRenderedImage()
         guard !Task.isCancelled, renderErrorMessage == nil else { return }
-        previewThumb = await makePreviewThumb(for: exportImage); scheduleSizeEstimate()
+        let target = exportImage
+        previewThumb = await Task.detached(priority: .utility) { ImageExporter.makePreviewThumbnail(for: target) }.value
+        scheduleSizeEstimate()
     }
 
     private func ensureRenderedImage() async {
@@ -373,20 +395,5 @@ struct ExportSheetView: View {
             guard !Task.isCancelled else { return }
             withAnimation(AppleMotion.gentle) { toastMessage = nil }
         }
-    }
-
-    private func makePreviewThumb(for cgImage: CGImage) async -> UIImage {
-        await Task.detached(priority: .utility) {
-            let maxEdge = max(cgImage.width, cgImage.height), targetMax = 240
-            guard maxEdge > targetMax else { return UIImage(cgImage: cgImage) }
-            let ratio = CGFloat(targetMax) / CGFloat(maxEdge)
-            let w = max(1, Int((CGFloat(cgImage.width) * ratio).rounded())), h = max(1, Int((CGFloat(cgImage.height) * ratio).rounded()))
-            let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-            guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
-                return UIImage(cgImage: cgImage)
-            }
-            ctx.interpolationQuality = .medium; ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
-            return ctx.makeImage().map(UIImage.init(cgImage:)) ?? UIImage(cgImage: cgImage)
-        }.value
     }
 }

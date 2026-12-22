@@ -3,11 +3,12 @@ import Foundation
 import Observation
 import CoreGraphics
 
-/// Maps the three user-facing export format choices to `ImageExporter.ImageFormat`.
+/// Maps the four user-facing export format choices to `ImageExporter.ImageFormat`.
 enum ExportFormat: String, CaseIterable, Identifiable, Codable {
     case png
     case heic
     case jpeg
+    case pdf
 
     var id: String { rawValue }
 
@@ -16,6 +17,7 @@ enum ExportFormat: String, CaseIterable, Identifiable, Codable {
         case .png:  return "PNG 无损"
         case .heic: return "HEIC 省空间"
         case .jpeg: return "JPEG 高清"
+        case .pdf:  return "PDF 长文档"
         }
     }
 
@@ -24,6 +26,7 @@ enum ExportFormat: String, CaseIterable, Identifiable, Codable {
         case .png:  return "PNG"
         case .heic: return "HEIC"
         case .jpeg: return "JPEG"
+        case .pdf:  return "PDF"
         }
     }
 
@@ -32,16 +35,19 @@ enum ExportFormat: String, CaseIterable, Identifiable, Codable {
         case .png:  return "png"
         case .heic: return "heic"
         case .jpeg: return "jpg"
+        case .pdf:  return "pdf"
         }
     }
 
-    var supportsQuality: Bool { self != .png }
+    var supportsQuality: Bool { self == .heic || self == .jpeg }
+    var supportsPhotoLibrary: Bool { self != .pdf }
 
     var imageFormat: ImageExporter.ImageFormat {
         switch self {
         case .png:  return .png
         case .heic: return .heic(quality: 0.85)
         case .jpeg: return .jpeg(quality: 0.9)
+        case .pdf:  return .pdf
         }
     }
 
@@ -51,6 +57,7 @@ enum ExportFormat: String, CaseIterable, Identifiable, Codable {
         case .png:  return .png
         case .heic: return .heic(quality: CGFloat(clamped))
         case .jpeg: return .jpeg(quality: CGFloat(clamped))
+        case .pdf:  return .pdf
         }
     }
 }
@@ -98,6 +105,10 @@ final class AppSettings {
         static let originalCleanupPolicy      = "settings.originalCleanupPolicy"
         static let removeScrollIndicatorByDefault = "settings.removeScrollIndicatorByDefault"
         static let backgroundKeepAliveEnabled     = "settings.backgroundKeepAliveEnabled"
+        static let beautifyCornerRadius           = "settings.beautifyCornerRadius"
+        static let beautifyShadow                 = "settings.beautifyShadow"
+        static let beautifyFrame                  = "settings.beautifyFrame"
+        static let beautifyBackground             = "settings.beautifyBackground"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -130,6 +141,7 @@ final class AppSettings {
 
         self.removeScrollIndicatorByDefault = defaults.object(forKey: Keys.removeScrollIndicatorByDefault) as? Bool ?? true
         self.backgroundKeepAliveEnabled     = defaults.object(forKey: Keys.backgroundKeepAliveEnabled) as? Bool ?? false
+        self.beautifyPreferences            = Self.resolveInitialBeautifyPreferences(defaults: defaults)
     }
 
     // MARK: - Observable properties (each persists on write via didSet)
@@ -200,6 +212,16 @@ final class AppSettings {
         didSet { defaults.set(backgroundKeepAliveEnabled, forKey: Keys.backgroundKeepAliveEnabled) }
     }
 
+    /// Last-confirmed editor beautify style applied to new editor sessions.
+    var beautifyPreferences: EditorBeautifyPreferences {
+        didSet {
+            defaults.set(Double(max(0, beautifyPreferences.cornerRadius)), forKey: Keys.beautifyCornerRadius)
+            defaults.set(beautifyPreferences.shadow, forKey: Keys.beautifyShadow)
+            defaults.set(beautifyPreferences.frame, forKey: Keys.beautifyFrame)
+            defaults.set(beautifyPreferences.background.rawValue, forKey: Keys.beautifyBackground)
+        }
+    }
+
     // MARK: - Helpers
 
     private func syncPolicyFromDeleteFlag() {
@@ -227,6 +249,23 @@ final class AppSettings {
 
     private static func clampQuality(_ value: Double) -> Double {
         min(max(value, 0.1), 1.0)
+    }
+
+    private static func resolveInitialBeautifyPreferences(defaults: UserDefaults) -> EditorBeautifyPreferences {
+        guard defaults.object(forKey: Keys.beautifyCornerRadius) != nil else {
+            return .defaultPreset
+        }
+        let radius = max(0, CGFloat(defaults.double(forKey: Keys.beautifyCornerRadius)))
+        let shadow = defaults.bool(forKey: Keys.beautifyShadow)
+        let frame = defaults.bool(forKey: Keys.beautifyFrame)
+        let rawBackground = defaults.string(forKey: Keys.beautifyBackground) ?? ""
+        let background = EditorMarkupState.BeautifyBackground(rawValue: rawBackground) ?? .auto
+        return EditorBeautifyPreferences(
+            cornerRadius: radius,
+            shadow: shadow,
+            frame: frame,
+            background: background
+        )
     }
 
     private static func resolveInitialCleanupPolicy(

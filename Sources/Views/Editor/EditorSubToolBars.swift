@@ -162,19 +162,27 @@ struct BeautifySubBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 8) {
-            DockFilterChip(title: "圆角", isSelected: markup.beautifyCornerRadius > 0) {
-                animateChange { markup.beautifyCornerRadius = markup.beautifyCornerRadius > 0 ? 0 : 20 }
-            }
-            DockFilterChip(title: "阴影", isSelected: markup.beautifyShadow) {
-                animateChange { markup.beautifyShadow.toggle() }
-            }
-            DockFilterChip(title: "外框", isSelected: markup.beautifyFrame) {
-                animateChange { markup.beautifyFrame.toggle() }
-            }
-            if markup.beautifyShadow {
-                backgroundPicker
-                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                DockFilterChip(title: "原图", isSelected: markup.beautifyPreferences.isOriginal) {
+                    animateChange { markup.applyBeautify(.original) }
+                }
+                DockFilterChip(title: "质感", isSelected: markup.beautifyPreferences == .polished) {
+                    animateChange { markup.applyBeautify(.polished) }
+                }
+                DockFilterChip(title: "圆角", isSelected: markup.beautifyCornerRadius > 0) {
+                    animateChange { markup.beautifyCornerRadius = markup.beautifyCornerRadius > 0 ? 0 : 20 }
+                }
+                DockFilterChip(title: "阴影", isSelected: markup.beautifyShadow) {
+                    animateChange { markup.beautifyShadow.toggle() }
+                }
+                DockFilterChip(title: "外框", isSelected: markup.beautifyFrame) {
+                    animateChange { markup.beautifyFrame.toggle() }
+                }
+                if markup.beautifyShadow {
+                    backgroundPicker
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                }
             }
         }
     }
@@ -201,7 +209,7 @@ struct BeautifySubBar: View {
         }
         .padding(.horizontal, 3)
         .background(Color.primary.opacity(0.06), in: Capsule())
-        .accessibilityLabel("阴影背景模式")
+        .accessibilityLabel("阴影风格")
     }
 
     private func animateChange(_ updates: () -> Void) {

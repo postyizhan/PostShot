@@ -44,6 +44,7 @@ extension StitchEditorView {
         model.removeScrollIndicator = settings.removeScrollIndicatorByDefault
         guard !didRunInitialStitch else { return }
         didRunInitialStitch = true
+        markup.applyBeautify(settings.beautifyPreferences)
         if let existing = model.result, displayResultImage == nil { handleResultChange(existing.id) }
         else if model.images.count >= 2 && model.result == nil && model.failedSeam == nil && !model.isStitching {
             if model.alignmentTopCrop == 0 && model.alignmentBottomCrop == 0
@@ -74,7 +75,9 @@ extension StitchEditorView {
     }
 
     func exitEditMode(applyChanges: Bool) {
-        if !applyChanges, let snap = editSnapshot {
+        if applyChanges {
+            settings.beautifyPreferences = markup.beautifyPreferences
+        } else if let snap = editSnapshot {
             isApplyingUndoRedo = true; model.restoreEditSnapshot(snap.restore); markup = snap.markup; isApplyingUndoRedo = false
         }
         let needsRecomposite = applyChanges && model.failedSeam == nil && (lastComposedOutputCrop != currentOutputCrop || model.result == nil)

@@ -44,13 +44,15 @@ final class AppSettingsAndExportTests: XCTestCase {
         XCTAssertEqual(ExportFormat.png.fileExtension,  "png")
         XCTAssertEqual(ExportFormat.heic.fileExtension, "heic")
         XCTAssertEqual(ExportFormat.jpeg.fileExtension, "jpg")
+        XCTAssertEqual(ExportFormat.pdf.fileExtension,  "pdf")
 
         XCTAssertFalse(ExportFormat.png.displayName.isEmpty)
         XCTAssertFalse(ExportFormat.heic.displayName.isEmpty)
         XCTAssertFalse(ExportFormat.jpeg.displayName.isEmpty)
+        XCTAssertFalse(ExportFormat.pdf.displayName.isEmpty)
 
-        // Check CaseIterable has 3 cases
-        XCTAssertEqual(ExportFormat.allCases.count, 3)
+        // Check CaseIterable has 4 cases
+        XCTAssertEqual(ExportFormat.allCases.count, 4)
     }
 
     func testExportFormatImageFormatMapping() {
@@ -60,6 +62,8 @@ final class AppSettingsAndExportTests: XCTestCase {
         if case .heic(let q) = ExportFormat.heic.imageFormat { XCTAssertGreaterThan(q, 0) } else { XCTFail() }
         // JPEG maps to .jpeg(quality:)
         if case .jpeg(let q) = ExportFormat.jpeg.imageFormat { XCTAssertGreaterThan(q, 0) } else { XCTFail() }
+        // PDF maps to .pdf (no quality param)
+        if case .pdf = ExportFormat.pdf.imageFormat { } else { XCTFail("Expected .pdf") }
     }
 
     @MainActor
@@ -103,6 +107,50 @@ final class AppSettingsAndExportTests: XCTestCase {
         XCTAssertEqual(s2.exportQuality, 0.1, accuracy: 0.0001)
         s2.exportQuality = 2.5
         XCTAssertEqual(s2.exportQuality, 1.0, accuracy: 0.0001)
+    }
+
+    @MainActor
+    func testBeautifyPreferencesDefaultAndPersistence() {
+        let suiteName = "com.postshot.test.beautify.\(UUID().uuidString)"
+        let ud = UserDefaults(suiteName: suiteName)!
+        defer { ud.removePersistentDomain(forName: suiteName) }
+
+        let fresh = AppSettings(defaults: ud)
+        XCTAssertEqual(fresh.beautifyPreferences, .defaultPreset)
+        XCTAssertEqual(fresh.beautifyPreferences, EditorBeautifyPreferences(cornerRadius: 0, shadow: false, frame: false, background: .dark))
+        XCTAssertTrue(fresh.beautifyPreferences.isOriginal)
+
+        let custom = EditorBeautifyPreferences(cornerRadius: 16, shadow: true, frame: true, background: .dark)
+        fresh.beautifyPreferences = custom
+        XCTAssertEqual(AppSettings(defaults: ud).beautifyPreferences, custom)
+
+        fresh.beautifyPreferences = .original
+        let restoredOriginal = AppSettings(defaults: ud).beautifyPreferences
+        XCTAssertEqual(restoredOriginal, .original)
+        XCTAssertTrue(restoredOriginal.isOriginal)
+
+        ud.set(-12.0, forKey: "settings.beautifyCornerRadius")
+        ud.set("invalid", forKey: "settings.beautifyBackground")
+        let clamped = AppSettings(defaults: ud).beautifyPreferences
+        XCTAssertEqual(clamped.cornerRadius, 0)
+        XCTAssertEqual(clamped.background, .auto)
+    }
+
+    func testEditorMarkupStateBeautifyRoundTrip() {
+        var state = EditorMarkupState()
+        XCTAssertEqual(state.beautifyPreferences, .original)
+
+        let styled = EditorBeautifyPreferences(cornerRadius: 24, shadow: true, frame: true, background: .light)
+        state.applyBeautify(styled)
+        XCTAssertEqual(state.beautifyPreferences, styled)
+        XCTAssertEqual(state.beautifyCornerRadius, 24)
+        XCTAssertTrue(state.beautifyShadow)
+        XCTAssertTrue(state.beautifyFrame)
+        XCTAssertEqual(state.beautifyBackground, .light)
+
+        state.applyBeautify(.original)
+        XCTAssertEqual(state.beautifyPreferences, .original)
+        XCTAssertTrue(state.beautifyPreferences.isOriginal)
     }
 
     @MainActor
@@ -159,10 +207,15 @@ final class AppSettingsAndExportTests: XCTestCase {
         XCTAssertEqual(ExportFormat.png.shortName, "PNG")
         XCTAssertEqual(ExportFormat.heic.shortName, "HEIC")
         XCTAssertEqual(ExportFormat.jpeg.shortName, "JPEG")
+        XCTAssertEqual(ExportFormat.pdf.shortName, "PDF")
         XCTAssertFalse(ExportFormat.png.supportsQuality)
         XCTAssertTrue(ExportFormat.heic.supportsQuality)
         XCTAssertTrue(ExportFormat.jpeg.supportsQuality)
+        XCTAssertFalse(ExportFormat.pdf.supportsQuality)
+        XCTAssertTrue(ExportFormat.png.supportsPhotoLibrary)
+        XCTAssertFalse(ExportFormat.pdf.supportsPhotoLibrary)
 
+        if case .pdf = ExportFormat.pdf.imageFormat(quality: 0.5) { } else { XCTFail("Expected .pdf") }
         if case .png = ExportFormat.png.imageFormat(quality: 0.5) { } else { XCTFail("Expected .png") }
         if case .heic(let qLow) = ExportFormat.heic.imageFormat(quality: 0.01) {
             XCTAssertEqual(qLow, 0.1, accuracy: 0.0001)

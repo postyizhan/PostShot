@@ -314,7 +314,7 @@ final class MarkupExportRendererTests: XCTestCase {
         XCTAssertEqual(center.b, 220)
     }
 
-    func testBeautifyShadowExpandsDimensionsWithWhitePaddingAndClipsCorners() {
+    func testBeautifyShadowExpandsDimensionsWithTransparentPaddingAndClipsCorners() throws {
         let base = makeSolidImage(width: 360, height: 360, r: 30, g: 100, b: 220)
         var markup = plainMarkupState()
         markup.beautifyCornerRadius = 20
@@ -324,21 +324,15 @@ final class MarkupExportRendererTests: XCTestCase {
         let output = MarkupExportRenderer.render(baseImage: base, markup: markup)
         XCTAssertEqual(output.width, 360 + expectedPad * 2)
         XCTAssertEqual(output.height, 360 + expectedPad * 2)
-
-        let outerCorner = pixelRGBA(output, x: 0, y: 0)
-        XCTAssertGreaterThanOrEqual(outerCorner.r, 245)
-        XCTAssertGreaterThanOrEqual(outerCorner.g, 245)
-        XCTAssertGreaterThanOrEqual(outerCorner.b, 245)
-        XCTAssertEqual(outerCorner.a, 255)
-
-        let clippedImageCorner = pixelRGBA(output, x: expectedPad, y: expectedPad)
-        XCTAssertGreaterThan(clippedImageCorner.r, 150)
-
+        XCTAssertEqual(pixelRGBA(output, x: 0, y: 0).a, 0)
+        XCTAssertLessThan(pixelRGBA(output, x: expectedPad, y: expectedPad).a, 255)
         let center = pixelRGBA(output, x: output.width / 2, y: output.height / 2)
-        XCTAssertEqual(center.r, 30)
-        XCTAssertEqual(center.g, 100)
-        XCTAssertEqual(center.b, 220)
-        XCTAssertEqual(center.a, 255)
+        XCTAssertEqual((center.r, center.g, center.b, center.a).0, 30)
+        XCTAssertEqual(center.g, 100); XCTAssertEqual(center.b, 220); XCTAssertEqual(center.a, 255)
+        let jpegData = try ImageExporter.export(output, as: .jpeg(quality: 0.9))
+        let jpegImg = try XCTUnwrap(UIImage(data: jpegData)?.cgImage)
+        let jpegCorner = pixelRGBA(jpegImg, x: 0, y: 0)
+        XCTAssertGreaterThanOrEqual(min(jpegCorner.r, min(jpegCorner.g, jpegCorner.b)), 245)
     }
 
     func testBeautifyShadowCastsBelowCardAndRenderOrThrowSucceeds() throws {
@@ -349,12 +343,9 @@ final class MarkupExportRendererTests: XCTestCase {
 
         let expectedPad = max(24, Int((CGFloat(base.width) * 0.04).rounded()))
         let output = try MarkupExportRenderer.renderOrThrow(baseImage: base, markup: markup)
-
         let topPadPixel = pixelRGBA(output, x: output.width / 2, y: expectedPad - 4)
         let bottomPadPixel = pixelRGBA(output, x: output.width / 2, y: output.height - expectedPad + 4)
-        let topLuma = Int(topPadPixel.r) + Int(topPadPixel.g) + Int(topPadPixel.b)
-        let bottomLuma = Int(bottomPadPixel.r) + Int(bottomPadPixel.g) + Int(bottomPadPixel.b)
-        XCTAssertLessThan(bottomLuma, topLuma, "Shadow should fall below the card, making bottom padding darker than top padding")
+        XCTAssertGreaterThan(bottomPadPixel.a, topPadPixel.a, "Shadow should fall below the card on transparent padding")
     }
 
     func testResolvedShadowBackgroundAdaptsToDarkAndLightImages() {
@@ -375,13 +366,16 @@ final class MarkupExportRendererTests: XCTestCase {
         XCTAssertGreaterThan(whiteComponent(forcedLight), 0.95)
 
         var darkMarkup = plainMarkupState()
-        darkMarkup.beautifyShadow = true
-        darkMarkup.beautifyBackground = .auto
-        let rendered = MarkupExportRenderer.render(baseImage: darkBase, markup: darkMarkup)
-        let outerCorner = pixelRGBA(rendered, x: 0, y: 0)
-        XCTAssertLessThan(outerCorner.r, 40)
-        XCTAssertLessThan(outerCorner.g, 40)
-        XCTAssertLessThan(outerCorner.b, 40)
+        darkMarkup.beautifyShadow = true; darkMarkup.beautifyBackground = .dark
+        var lightMarkup = plainMarkupState()
+        lightMarkup.beautifyShadow = true; lightMarkup.beautifyBackground = .light
+        let darkOut = MarkupExportRenderer.render(baseImage: darkBase, markup: darkMarkup)
+        let lightOut = MarkupExportRenderer.render(baseImage: lightBase, markup: lightMarkup)
+        XCTAssertEqual(pixelRGBA(darkOut, x: 0, y: 0).a, 0)
+        let pad = max(24, Int((CGFloat(darkBase.width) * 0.04).rounded()))
+        let darkShadow = pixelRGBA(darkOut, x: darkOut.width / 2, y: darkOut.height - pad + 4)
+        let lightShadow = pixelRGBA(lightOut, x: lightOut.width / 2, y: lightOut.height - pad + 4)
+        XCTAssertGreaterThan(darkShadow.a, lightShadow.a)
     }
 
     private func whiteComponent(_ color: UIColor) -> CGFloat {
