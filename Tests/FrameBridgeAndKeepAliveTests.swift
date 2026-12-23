@@ -4,35 +4,14 @@ import UIKit
 import XCTest
 @testable import PostShot
 
-private final class TestClock: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: TimeInterval
-
-    init(_ initial: TimeInterval = 10.0) {
-        self.value = initial
-    }
-
-    var now: TimeInterval {
-        lock.lock()
-        defer { lock.unlock() }
-        return value
-    }
-
-    func advance(by delta: TimeInterval) {
-        lock.lock()
-        value += delta
-        lock.unlock()
-    }
-}
-
 /// Deterministic regression tests for `FrameBridgeServer` background-switch countdown recursion,
 /// unexpected disconnect handling, and `KeepAlivePolicy` transitions.
 final class FrameBridgeAndKeepAliveTests: XCTestCase {
 
     @MainActor
     func testMarkBroadcastStartingClearedByStartedEvent() {
-        let suite = makeDefaults()
-        defer { removeDefaults(suite) }
+        let suite = IsolatedDefaults.make(prefix: "com.postshot.test.bridge")
+        defer { suite.cleanup() }
         let clock = TestClock(10.0)
         let server = FrameBridgeServer(
             defaults: suite.defaults, isHostForeground: true, clock: { clock.now }
@@ -54,8 +33,8 @@ final class FrameBridgeAndKeepAliveTests: XCTestCase {
 
     @MainActor
     func testCancelStartingRestoresPreviousReadyOrFinishedPhase() {
-        let suite = makeDefaults()
-        defer { removeDefaults(suite) }
+        let suite = IsolatedDefaults.make(prefix: "com.postshot.test.bridge")
+        defer { suite.cleanup() }
         let clock = TestClock(20.0)
         let server = FrameBridgeServer(
             defaults: suite.defaults, isHostForeground: false, clock: { clock.now }
@@ -81,8 +60,8 @@ final class FrameBridgeAndKeepAliveTests: XCTestCase {
 
     @MainActor
     func testForegroundStartThenBackgroundSwitchZeroDelayDoesNotCrashAndOpensRecording() {
-        let suite = makeDefaults()
-        defer { removeDefaults(suite) }
+        let suite = IsolatedDefaults.make(prefix: "com.postshot.test.bridge")
+        defer { suite.cleanup() }
         let clock = TestClock(10.0)
         let server = FrameBridgeServer(
             defaults: suite.defaults, isHostForeground: true, clock: { clock.now }
@@ -123,8 +102,8 @@ final class FrameBridgeAndKeepAliveTests: XCTestCase {
 
     @MainActor
     func testBackgroundSwitchWithExtraDelayCountsDownAndOpens() {
-        let suite = makeDefaults()
-        defer { removeDefaults(suite) }
+        let suite = IsolatedDefaults.make(prefix: "com.postshot.test.bridge")
+        defer { suite.cleanup() }
         let clock = TestClock(100.0)
         let server = FrameBridgeServer(
             defaults: suite.defaults, isHostForeground: true, clock: { clock.now }
@@ -154,8 +133,8 @@ final class FrameBridgeAndKeepAliveTests: XCTestCase {
 
     @MainActor
     func testUnexpectedDisconnectAlwaysTransitionsToErrorAndEndsActivity() {
-        let suite = makeDefaults()
-        defer { removeDefaults(suite) }
+        let suite = IsolatedDefaults.make(prefix: "com.postshot.test.bridge")
+        defer { suite.cleanup() }
         let clock = TestClock(50.0)
         let server = FrameBridgeServer(
             defaults: suite.defaults, isHostForeground: false, clock: { clock.now }
@@ -194,8 +173,8 @@ final class FrameBridgeAndKeepAliveTests: XCTestCase {
 
     @MainActor
     func testStaleUnexpectedDisconnectDoesNotInterruptNewerSession() {
-        let suite = makeDefaults()
-        defer { removeDefaults(suite) }
+        let suite = IsolatedDefaults.make(prefix: "com.postshot.test.bridge")
+        defer { suite.cleanup() }
         let clock = TestClock(20.0)
         let server = FrameBridgeServer(
             defaults: suite.defaults, isHostForeground: false, clock: { clock.now }
@@ -218,8 +197,8 @@ final class FrameBridgeAndKeepAliveTests: XCTestCase {
 
     @MainActor
     func testStaleControlFinishedIgnoredAfterResetAndNewSession() {
-        let suite = makeDefaults()
-        defer { removeDefaults(suite) }
+        let suite = IsolatedDefaults.make(prefix: "com.postshot.test.bridge")
+        defer { suite.cleanup() }
         let clock = TestClock(30.0)
         let server = FrameBridgeServer(
             defaults: suite.defaults, isHostForeground: false, clock: { clock.now }
@@ -322,15 +301,21 @@ final class FrameBridgeAndKeepAliveTests: XCTestCase {
         XCTAssertFalse(loader.isProcessing)
     }
 
-    func testAudioKeepAlivePolicyCallsDoNotCrash() {
+    func testAudioStartsStoppedAndPolicyStopsAfterBroadcast() {
         let keepAlive = AudioKeepAlive()
         XCTAssertEqual(keepAlive.status, .stopped)
-        keepAlive.setAlwaysOn(true)
-        keepAlive.armForBroadcastLaunch()
-        keepAlive.setBroadcastActive(true)
-        keepAlive.setBroadcastActive(false)
-        keepAlive.setAlwaysOn(false)
-        keepAlive.stop()
+
+        var policy = KeepAlivePolicy()
+        XCTAssertFalse(policy.shouldRun(at: 0.0))
+        policy.setAlwaysOn(true)
+        XCTAssertTrue(policy.shouldRun(at: 1.0))
+        policy.armForLaunch(at: 5.0)
+        policy.setBroadcastActive(true)
+        XCTAssertTrue(policy.shouldRun(at: 60.0))
+        policy.setBroadcastActive(false)
+        policy.setAlwaysOn(false)
+        XCTAssertFalse(policy.shouldRun(at: 60.0))
+        XCTAssertEqual(keepAlive.status, .stopped)
     }
 
     func testKeepAlivePolicyOnDemandAndAlwaysOnTransitions() {
@@ -369,16 +354,6 @@ final class FrameBridgeAndKeepAliveTests: XCTestCase {
     }
 
     // MARK: - Helpers
-
-    private func makeDefaults() -> (name: String, defaults: UserDefaults) {
-        let name = "com.postshot.test.bridge.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        return (name, defaults)
-    }
-
-    private func removeDefaults(_ suite: (name: String, defaults: UserDefaults)) {
-        suite.defaults.removePersistentDomain(forName: suite.name)
-    }
 
     @MainActor
     private func appendFrame(

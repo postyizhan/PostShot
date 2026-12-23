@@ -297,6 +297,11 @@ enum PhotoSaver {
         }
     }
 
+    static func isDeleteCancellation(_ error: NSError) -> Bool {
+        (error.domain == PHPhotosError.errorDomain && error.code == PHPhotosError.userCancelled.rawValue)
+            || (error.domain == NSCocoaErrorDomain && error.code == NSUserCancelledError)
+    }
+
     private static func performDelete(identifiers: [String]) async throws -> Int {
         let assets = PHAsset.fetchAssets(withLocalIdentifiers: identifiers, options: nil)
         guard assets.count > 0 else { return 0 }
@@ -307,11 +312,7 @@ enum PhotoSaver {
                 if success {
                     continuation.resume(returning: assets.count)
                 } else if let error {
-                    let nsErr = error as NSError
-                    let isUserCancelled =
-                        (nsErr.domain == PHPhotosError.errorDomain && nsErr.code == PHPhotosError.userCancelled.rawValue)
-                        || (nsErr.domain == NSCocoaErrorDomain && nsErr.code == NSUserCancelledError)
-                    if isUserCancelled {
+                    if isDeleteCancellation(error as NSError) {
                         continuation.resume(throwing: PhotoSaverError.deleteCancelled)
                     } else {
                         logger.error("Delete originals failed: \(error.localizedDescription, privacy: .public)")

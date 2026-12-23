@@ -13,7 +13,8 @@ enum AutoRedactTextRules {
 
     nonisolated(unsafe) static let bankCardRegex: Regex<Substring> = #/[0-9](?:[ -]?[0-9]){14,18}(?![0-9])/#
 
-    nonisolated(unsafe) static let phoneRegex: Regex<Substring> = #/(?:(?:\+?86[ -]?)?1[3-9][0-9](?:[ -]?[0-9]{4}){2}|(?:\+?86[ -]?)?1[3-9][0-9][ -]?[*＊]{4}[ -]?[0-9]{4}|0[0-9]{2,3}[ -]?[0-9]{7,8})(?![0-9])/#
+    // Match both digit widths in place: Vision needs ranges into the original OCR string.
+    nonisolated(unsafe) static let phoneRegex: Regex<Substring> = #/(?:(?:[+＋]?[8８][6６][ -]?)?[1１][3-9３-９][0-9０-９][ -]?(?:[0-9０-９]{4}|[*＊]{4})[ -]?[0-9０-９]{4}|[0０][0-9０-９]{2,3}[ -]?[0-9０-９]{7,8})(?![0-9０-９])/#
 
     nonisolated(unsafe) static let amountRegex: Regex<Substring> = #/(?:(?:HK\$|RMB|CNY|USD)|[¥￥$€£])\s*[-+]?\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?(?:\s*(?:万元|万|亿元|亿))?|[0-9][0-9,]*(?:\.[0-9]{1,2})?\s*(?:万元|亿元|元|亿|美元|港币)/#
 
@@ -100,7 +101,8 @@ enum AutoRedactTextRules {
 
     static func hasNonDigitLead(in text: String, before start: String.Index) -> Bool {
         guard start > text.startIndex else { return true }
-        return !isASCIIDigit(text[text.index(before: start)])
+        let previous = text[text.index(before: start)]
+        return !isASCIIDigit(previous) && !("０"..."９").contains(previous)
     }
 
     static func hasValidAmountLead(in text: String, range: Range<String.Index>) -> Bool {

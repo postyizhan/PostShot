@@ -32,31 +32,13 @@ final class ImageNormalizationTests: XCTestCase {
         }
     }
 
-    private func rgba(_ image: CGImage) -> [UInt8] {
-        var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
-        pixels.withUnsafeMutableBytes { bytes in
-            let context = CGContext(
-                data: bytes.baseAddress,
-                width: image.width,
-                height: image.height,
-                bitsPerComponent: 8,
-                bytesPerRow: image.width * 4,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            )!
-            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        }
-        return pixels
-    }
-
     private func firstPixel(_ image: CGImage) -> (UInt8, UInt8, UInt8) {
         pixel(image, x: 0, y: 0)
     }
 
     private func pixel(_ image: CGImage, x: Int, y: Int) -> (UInt8, UInt8, UInt8) {
-        let pixels = rgba(image)
-        let index = (y * image.width + x) * 4
-        return (pixels[index], pixels[index + 1], pixels[index + 2])
+        let p = SyntheticImageFixtures.pixelRGBA(image, x: x, y: y)
+        return (p.r, p.g, p.b)
     }
 
     private func cornerImage() -> CGImage {
@@ -160,5 +142,51 @@ final class ImageNormalizationTests: XCTestCase {
 
     func testCorruptDataFailsNormalization() {
         XCTAssertThrowsError(try ImageNormalizer.normalize(data: Data([0, 1, 2, 3])))
+    }
+
+    func testMirroredOrientationsTwoFourFiveAndSeven() throws {
+        let encoded = encode(cornerImage(), orientation: 1)
+
+        // Orientation 2 (horizontal flip): size 2x3, TR (green) -> TL, TL (red) -> TR.
+        let o2 = try ImageNormalizer.normalize(data: encoded, orientationOverride: 2)
+        XCTAssertEqual(o2.image.width, 2)
+        XCTAssertEqual(o2.image.height, 3)
+        XCTAssertGreaterThan(pixel(o2.image, x: 0, y: 0).1, 230)
+        XCTAssertGreaterThan(pixel(o2.image, x: 1, y: 0).0, 230)
+
+        // Orientation 4 (vertical flip): size 2x3, BL (blue) -> TL, TL (red) -> BL.
+        let o4 = try ImageNormalizer.normalize(data: encoded, orientationOverride: 4)
+        XCTAssertEqual(o4.image.width, 2)
+        XCTAssertEqual(o4.image.height, 3)
+        XCTAssertGreaterThan(pixel(o4.image, x: 0, y: 0).2, 230)
+        XCTAssertGreaterThan(pixel(o4.image, x: 0, y: 2).0, 230)
+
+        // Orientation 5 (transpose): size 3x2, TL (red) -> (0,0), BL (blue) -> (2,0), TR (green) -> (0,1).
+        let o5 = try ImageNormalizer.normalize(data: encoded, orientationOverride: 5)
+        XCTAssertEqual(o5.image.width, 3)
+        XCTAssertEqual(o5.image.height, 2)
+        XCTAssertGreaterThan(pixel(o5.image, x: 0, y: 0).0, 230)
+        XCTAssertGreaterThan(pixel(o5.image, x: 2, y: 0).2, 230)
+        XCTAssertGreaterThan(pixel(o5.image, x: 0, y: 1).1, 230)
+
+        // Orientation 7 (transverse): size 3x2, BR (yellow) -> (0,0), TR (green) -> (2,0), BL (blue) -> (0,1).
+        let o7 = try ImageNormalizer.normalize(data: encoded, orientationOverride: 7)
+        XCTAssertEqual(o7.image.width, 3)
+        XCTAssertEqual(o7.image.height, 2)
+        let tl7 = pixel(o7.image, x: 0, y: 0)
+        XCTAssertGreaterThan(tl7.0, 230)
+        XCTAssertGreaterThan(tl7.1, 230)
+        XCTAssertLessThan(tl7.2, 20)
+        XCTAssertGreaterThan(pixel(o7.image, x: 2, y: 0).1, 230)
+        XCTAssertGreaterThan(pixel(o7.image, x: 0, y: 1).2, 230)
+    }
+
+    func testInvalidOrientationOverridesThrowMetadataInvalid() {
+        let encoded = encode(cornerImage(), orientation: 1)
+        for invalid in [0, 9] {
+            XCTAssertThrowsError(try ImageNormalizer.normalize(data: encoded, orientationOverride: invalid)) { error in
+                XCTAssertEqual(error as? ImageNormalizer.Error, .metadataInvalid)
+            }
+        }
     }
 }

@@ -4,7 +4,7 @@ import Foundation
 /// Length-prefixed binary framing for the loopback TCP frame bridge.
 ///
 /// Frames each message as a fixed 5-byte header followed by an exact-length payload so the
-/// receiver can reassemble PNG keyframes and control messages from an arbitrarily-chunked stream.
+/// receiver can reassemble JPEG keyframes and control messages from an arbitrarily-chunked stream.
 ///
 /// Wire format per message:
 /// ```
@@ -14,7 +14,7 @@ enum FrameProtocol {
 
     /// Message kind. Kept as a raw `UInt8` so unknown future types fail loudly rather than silently.
     enum MessageType: UInt8 {
-        case frame = 0x01    // payload is full-resolution PNG bytes for one kept keyframe
+        case frame = 0x01    // payload is full-resolution JPEG bytes for one kept keyframe
         case control = 0x02  // payload is UTF-8 control text (e.g. "finished 12")
     }
 
@@ -28,7 +28,7 @@ enum FrameProtocol {
     static let headerSize = 5
 
     /// Safety cap on a single payload (32 MiB), accommodating noisy high-resolution iPhone / iPad
-    /// PNG frames while still rejecting corrupt/desynced length headers without huge allocations.
+    /// JPEG frames while still rejecting corrupt/desynced length headers without huge allocations.
     static let maxPayloadSize: UInt32 = 32 * 1024 * 1024
 
     /// Safety cap on a single control message payload (4 KiB).

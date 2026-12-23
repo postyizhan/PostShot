@@ -2,7 +2,7 @@
 
 > Free & open-source long-screenshot stitcher for iOS — no ads, no watermark.
 
-**PostShot** 是一款开源、免费、无广告、无水印的 iOS 长截图 App，支持 **系统录屏滚动自动抽帧拼接**、**最近连续截图自动发现** 与 **相册手动多选拼接** 三种工作流。核心采用原生 `Accelerate`（vDSP）水平边缘 **NCC（归一化互相关）** 算法，**零第三方依赖，不使用 OpenCV**。
+**PostShot** 是一款开源、免费、无广告、无水印的 iOS 长截图 App，围绕 **「拼图」**（相册自动发现最近连续截图 + 手动多选）与 **「录制」**（ReplayKit 系统级滚动录屏）两大主 Tab 构建，内置纯本地离线 AI 自动打码、一站式长图编辑器与多格式导出。核心采用原生 `Accelerate`（vDSP）水平边缘 **NCC（归一化互相关）** 算法，**零第三方依赖，不使用 OpenCV**。
 
 整个项目在无本地 Mac 环境下也能维护：工程文件由 [XcodeGen](https://github.com/yonaskolb/XcodeGen) 从 `project.yml` 生成，云端 GitHub Actions 负责编译与单测，设备端可通过 SideStore 自签安装。
 
@@ -10,16 +10,22 @@
 
 ## ✨ 功能特性
 
-- **三种长截图入口**：
-  - **录制**：通过 ReplayKit 系统级屏幕录制扩展实时稀疏抽帧，在任意 App 中匀速滚动一遍即可回到 PostShot 生成长图；
-  - **自动**：自动聚类相册中最近连续截取的同屏截图并恢复滚动顺序；
-  - **拼图**：通过系统 `PhotosPicker` 手动多选原图并自由调整顺序。
-- **稳健拼接与画质保真**：
+- **两大主入口**：
+  - **拼图**：自动聚类发现相册中最近连续截取的同屏截图并恢复滚动顺序，同时支持通过系统 `PhotosPicker` 手动多选原图并自由调整顺序；
+  - **录制**：通过 ReplayKit 系统级屏幕录制扩展实时抽帧，支持从控制中心启动。手动匀速滚动目标页面，结束录制后回到 PostShot 拼接。录制时使用静音音频维持后台接收。
+- **纯本地离线 AI 自动打码**：基于系统 `Vision` / `NaturalLanguage` 在设备端识别 **头像、人脸、姓名、昵称、手机号、邮箱、身份证号、银行卡号、金额** 九类敏感信息（含微信群昵称 / QQ 角色头衔识别与聊天上下文防误杀），支持 **马赛克 / 模糊 / 纯色** 三种样式。识别可能遗漏内容，请在分享前检查成图。
+- **一站式长图编辑器**：
+  - 可视首尾裁剪、分段检查与删改重排；
+  - 手动打码、画笔、荧光笔、箭头、矩形与文字贴纸；
+  - 圆角、阴影（自动适配浅色/深色截图背景）、画框美化与偏好记忆；
+  - 完整的撤销 / 重做历史，二次裁剪后自动重映射标注与打码坐标。
+- **多格式导出与相册清理**：图片可导出为 **PNG / HEIC / JPEG** 并保存到指定相册；**PDF** 会按长图高度自动分页，可保存到「文件」。清理原图只针对实际拼入结果的截图。
+- **稳健拼接与系统集成**：
   - 水平边缘特征 NCC 抑制聊天固定壁纸干扰，精准对齐文字与卡片边界；
-  - 像素级硬拼接（无羽化重影），保持原图分辨率与 sRGB 色彩清晰度；
-  - 自动识别顶部状态栏 / 导航栏与底部输入栏 / Home 指示条并给出裁剪建议；
-  - 遇到跨页面过渡帧或重叠证据不足时安全停止（不静默乱拼），自动高亮断档帧并提供一键剔除重拼按钮。
-- **纯本地隐私安全**：所有帧传输（仅 `127.0.0.1` 本地回环）与图像合成均在设备本地完成，不连接外部服务器、不收集任何数据。
+  - 双向滚动自动纠序与轻微回滚恢复，遇到跨页面过渡帧或证据不足时安全停止并高亮断档帧；
+  - 中点硬拼接（无羽化重影）、自动识别顶部/底部固定栏并去除右侧竖向滚动条；
+  - 支持 **快捷指令（Shortcuts / App Intents）**，可自动拼接最近截图或打开录制页面。
+- **纯本地隐私安全**：所有帧传输（仅 `127.0.0.1` 本地回环）、AI 识别与图像合成均在设备本地完成，不连接外部服务器、不收集任何数据。
 - **开源、免费、无广告、无水印**。
 
 ---
@@ -63,9 +69,10 @@
 brew install xcodegen
 xcodegen generate
 
-# 运行模拟器单元测试
+# 动态挑选已安装的模拟器并运行单元测试
+DEVICE=$(xcrun simctl list devices available | grep -oE 'iPhone [1-9][0-9]*[^(]*' | head -1 | xargs)
 xcodebuild test -project PostShot.xcodeproj -scheme PostShot \
-  -destination 'platform=iOS Simulator,name=iPhone 17'
+  -destination "platform=iOS Simulator,name=${DEVICE:-iPhone 17}"
 
 # 构建未签名 Release 包
 xcodebuild -project PostShot.xcodeproj -scheme PostShot \
@@ -73,6 +80,8 @@ xcodebuild -project PostShot.xcodeproj -scheme PostShot \
   -destination 'generic/platform=iOS' \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
 ```
+
+> 工程同时兼容 iPhone 与 iPad。运行 `xcrun simctl list devices available` 后，可把测试命令的 `-destination` 改为 `"platform=iOS Simulator,id=<iPad 的 UDID>"`。布局需另行启动 App 查看；系统跨应用录屏及人脸识别效果请用真机验证。
 
 ### 📱 本地构建并安装到真机
 
@@ -149,10 +158,10 @@ xcodegen generate
 
 ## 🔍 工作原理简述
 
-1. **录屏稀疏抽帧（`FrameEncoder` + `FrameSelector`）**：在 Broadcast Extension 的 50MB 内存预算内，将视频帧在 Core Image 空间下采样为 `64×64` 灰度签名，忽略首尾固定系统栏并结合最小滚动位移门限，仅对有效推进的关键帧编码全分辨率 PNG 通过回环 TCP 发送给主应用。
+1. **录屏稀疏抽帧（`BroadcastFrameEncoder` + `FrameSelector`）**：在 Broadcast Extension 的 ~50MB 内存预算内，复用禁用中间缓存的软件 `CIContext`，将视频帧直接下采样渲染为 `64×64` `.L8` 灰度签名，忽略首尾固定系统栏并结合最小滚动位移门限，仅对有效推进的关键帧直出 `quality=0.95` 的高清 JPEG，通过 `127.0.0.1` 本地回环 TCP 发送给主应用。
 2. **固定栏检测与规范化（`ImageNormalizer` + `FixedBarDetector`）**：统一 EXIF 方向与 sRGB 色彩空间，自动检测跨帧恒定的顶部/底部 UI 栏比例。
-3. **两段式边缘 NCC 重叠检测（`PixelBuffer` + `OverlapDetector`）**：提取 64 列水平边缘特征，先由一维行均值粗筛候选并做非极大值抑制，再用 `vDSP` 精算二维 NCC 与竞争峰显著性裕度，覆盖常规重叠与微移高重叠区间。
-4. **硬切合成（`ImageCompositor`）**：按精确重叠行数在画布上逐段硬切覆盖，消除半透明混合重影。
+3. **两段式边缘 NCC 重叠检测（`PixelBuffer` + `OverlapDetector` + `ScrollDirectionResolver`）**：提取 64 列水平边缘特征，先由一维行均值粗筛候选并做非极大值抑制，再用 `vDSP` 精算二维 NCC 与竞争峰显著性裕度，覆盖常规重叠与微移高重叠区间，并自动完成双向滚动纠序。
+4. **硬切合成与局部打码（`ImageCompositor` + `RedactImageProcessor` + `MarkupExportRenderer`）**：按重叠区域中点硬切覆盖（无半透明重影），并采用局部 patch 裁剪滤波与 Fail-Closed 导出机制保障大图内存安全与隐私可靠性。
 
 ---
 

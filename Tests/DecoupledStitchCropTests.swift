@@ -9,34 +9,6 @@ final class DecoupledStitchCropTests: XCTestCase {
 
     // MARK: - Synthetic Frame Helpers
 
-    private func makeGrayImage(width: Int, height: Int, pixels: [UInt8]) -> CGImage {
-        var copy = pixels
-        return copy.withUnsafeMutableBytes { ptr -> CGImage in
-            let ctx = CGContext(
-                data: ptr.baseAddress, width: width, height: height,
-                bitsPerComponent: 8, bytesPerRow: width,
-                space: CGColorSpaceCreateDeviceGray(),
-                bitmapInfo: CGImageAlphaInfo.none.rawValue
-            )!
-            return ctx.makeImage()!
-        }
-    }
-
-    private func grayPixels(_ image: CGImage) -> [UInt8] {
-        let w = image.width, h = image.height
-        var out = [UInt8](repeating: 0, count: w * h)
-        out.withUnsafeMutableBytes { ptr in
-            let ctx = CGContext(
-                data: ptr.baseAddress, width: w, height: h,
-                bitsPerComponent: 8, bytesPerRow: w,
-                space: CGColorSpaceCreateDeviceGray(),
-                bitmapInfo: CGImageAlphaInfo.none.rawValue
-            )!
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        }
-        return out
-    }
-
     private func rowMean(_ pixels: [UInt8], width: Int, y: Int) -> Int {
         let start = y * width
         let sum = (0..<width).reduce(0) { $0 + Int(pixels[start + $1]) }
@@ -78,7 +50,7 @@ final class DecoupledStitchCropTests: XCTestCase {
         for y in bodyEnd..<height {
             for x in 0..<width { px[y * width + x] = 65 }
         }
-        return makeGrayImage(width: width, height: height, pixels: px)
+        return SyntheticImageFixtures.makeGrayImage(width: width, height: height, pixels: px)
     }
 
     private func assertContiguousSpans(_ spans: [SegmentSpan], expectedCount: Int) {
@@ -128,15 +100,15 @@ final class DecoupledStitchCropTests: XCTestCase {
         assertContiguousSpans(navOnly.segmentSpans, expectedCount: 3)
         assertContiguousSpans(deepTrim.segmentSpans, expectedCount: 3)
 
-        let fullPx = grayPixels(fullHead.image)
+        let fullPx = SyntheticImageFixtures.grayPixels(fullHead.image)
         XCTAssertEqual(rowMean(fullPx, width: w, y: 10), 35, accuracy: 2, "Status bar preserved at top=0.0")
         XCTAssertEqual(rowMean(fullPx, width: w, y: 40), 105, accuracy: 2, "Nav bar preserved at top=0.0")
         XCTAssertEqual(rowMean(fullPx, width: w, y: fullHead.image.height - 12), 65, accuracy: 2, "Footer preserved at bottom=0.0")
 
-        let navPx = grayPixels(navOnly.image)
+        let navPx = SyntheticImageFixtures.grayPixels(navOnly.image)
         XCTAssertEqual(rowMean(navPx, width: w, y: 10), 105, accuracy: 2, "Nav bar visible at top=0.06")
 
-        let deepPx = grayPixels(deepTrim.image)
+        let deepPx = SyntheticImageFixtures.grayPixels(deepTrim.image)
         XCTAssertGreaterThan(rowMean(deepPx, width: w, y: 2), 140, "Deep top trim removes bars cleanly")
         XCTAssertGreaterThan(rowMean(deepPx, width: w, y: deepTrim.image.height - 3), 140, "Deep bottom trim removes footer cleanly")
     }

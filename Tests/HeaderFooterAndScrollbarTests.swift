@@ -9,34 +9,6 @@ final class HeaderFooterAndScrollbarTests: XCTestCase {
 
     // MARK: - Synthetic Frame Helpers
 
-    private func makeGrayImage(width: Int, height: Int, pixels: [UInt8]) -> CGImage {
-        var copy = pixels
-        return copy.withUnsafeMutableBytes { ptr -> CGImage in
-            let ctx = CGContext(
-                data: ptr.baseAddress, width: width, height: height,
-                bitsPerComponent: 8, bytesPerRow: width,
-                space: CGColorSpaceCreateDeviceGray(),
-                bitmapInfo: CGImageAlphaInfo.none.rawValue
-            )!
-            return ctx.makeImage()!
-        }
-    }
-
-    private func grayPixels(_ image: CGImage) -> [UInt8] {
-        let w = image.width, h = image.height
-        var out = [UInt8](repeating: 0, count: w * h)
-        out.withUnsafeMutableBytes { ptr in
-            let ctx = CGContext(
-                data: ptr.baseAddress, width: w, height: h,
-                bitsPerComponent: 8, bytesPerRow: w,
-                space: CGColorSpaceCreateDeviceGray(),
-                bitmapInfo: CGImageAlphaInfo.none.rawValue
-            )!
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        }
-        return out
-    }
-
     private func rowMean(_ pixels: [UInt8], width: Int, y: Int, xRange: Range<Int>? = nil) -> Int {
         let cols = xRange ?? (0..<width)
         let sum = cols.reduce(0) { $0 + Int(pixels[y * width + $1]) }
@@ -78,7 +50,7 @@ final class HeaderFooterAndScrollbarTests: XCTestCase {
         for y in 324..<height {
             for x in 0..<width { px[y * width + x] = footerTone }
         }
-        return makeGrayImage(width: width, height: height, pixels: px)
+        return SyntheticImageFixtures.makeGrayImage(width: width, height: height, pixels: px)
     }
 
     // MARK: - 1. Header 3-Way Mode & Footer Keep
@@ -97,7 +69,7 @@ final class HeaderFooterAndScrollbarTests: XCTestCase {
         opts.headerMode = .none
         opts.keepFooter = false
         let noneImg = try StitchEngine().stitchSync(images: frames, options: opts).get()
-        let nonePx = grayPixels(noneImg)
+        let nonePx = SyntheticImageFixtures.grayPixels(noneImg)
         XCTAssertEqual(noneImg.height, baseExpectedBodyH, accuracy: 2)
         XCTAssertGreaterThan(rowMean(nonePx, width: w, y: 2), 140, "Top rows must be scrolling body")
         XCTAssertGreaterThan(rowMean(nonePx, width: w, y: noneImg.height - 3), 140, "Bottom rows must be body")
@@ -105,7 +77,7 @@ final class HeaderFooterAndScrollbarTests: XCTestCase {
         // 2) .navBarOnly + keepFooter == false
         opts.headerMode = .navBarOnly
         let navImg = try StitchEngine().stitchSync(images: frames, options: opts).get()
-        let navPx = grayPixels(navImg)
+        let navPx = SyntheticImageFixtures.grayPixels(navImg)
         XCTAssertEqual(navImg.height, baseExpectedBodyH + 23, accuracy: 2)
         for y in 0..<23 {
             XCTAssertEqual(rowMean(navPx, width: w, y: y), 110, accuracy: 2, "Nav bar row \(y) must be kept")
@@ -118,7 +90,7 @@ final class HeaderFooterAndScrollbarTests: XCTestCase {
         opts.headerMode = .full
         opts.keepFooter = true
         let fullImg = try StitchEngine().stitchSync(images: frames, options: opts).get()
-        let fullPx = grayPixels(fullImg)
+        let fullPx = SyntheticImageFixtures.grayPixels(fullImg)
         XCTAssertEqual(fullImg.height, baseExpectedBodyH + 46 + 36, accuracy: 2)
         XCTAssertEqual(rowMean(fullPx, width: w, y: 10), 40, accuracy: 2, "Status bar must be preserved")
         XCTAssertEqual(rowMean(fullPx, width: w, y: 34), 110, accuracy: 2, "Nav bar must be preserved")
@@ -164,7 +136,7 @@ final class HeaderFooterAndScrollbarTests: XCTestCase {
         ).get()
         XCTAssertEqual(report.skippedIndices, [0, 3])
 
-        let px = grayPixels(report.image)
+        let px = SyntheticImageFixtures.grayPixels(report.image)
         XCTAssertEqual(rowMean(px, width: w, y: 10), 45, accuracy: 2, "Must use page0 status bar, not outlier0")
         XCTAssertEqual(rowMean(px, width: w, y: 34), 95, accuracy: 2, "Must use page0 nav bar, not outlier0")
         XCTAssertEqual(rowMean(px, width: w, y: report.image.height - 15), 65, accuracy: 2,
@@ -201,20 +173,20 @@ final class HeaderFooterAndScrollbarTests: XCTestCase {
             for x in 112..<117 { f1[y * w + x] = 75 }
         }
 
-        let img0 = makeGrayImage(width: w, height: h, pixels: f0)
-        let img1 = makeGrayImage(width: w, height: h, pixels: f1)
+        let img0 = SyntheticImageFixtures.makeGrayImage(width: w, height: h, pixels: f0)
+        let img1 = SyntheticImageFixtures.makeGrayImage(width: w, height: h, pixels: f1)
 
         var optsOff = StitchEngine.Options()
         optsOff.removeScrollIndicator = false
         let keptOut = try StitchEngine().stitchSync(images: [img0, img1], options: optsOff).get()
-        let keptPx = grayPixels(keptOut)
+        let keptPx = SyntheticImageFixtures.grayPixels(keptOut)
         let remainingWhenOff = countDarkPixels(keptPx, width: w, xRange: 112..<117, yRange: 120..<300, threshold: 120)
         XCTAssertGreaterThanOrEqual(remainingWhenOff, 250, "Scrollbar must remain visible when removal is disabled")
 
         var optsOn = StitchEngine.Options()
         optsOn.removeScrollIndicator = true
         let cleanOut = try StitchEngine().stitchSync(images: [img0, img1], options: optsOn).get()
-        let cleanPx = grayPixels(cleanOut)
+        let cleanPx = SyntheticImageFixtures.grayPixels(cleanOut)
         let remainingWhenOn = countDarkPixels(cleanPx, width: w, xRange: 112..<117, yRange: 120..<300, threshold: 120)
         XCTAssertEqual(remainingWhenOn, 0, "Overlap region must have ZERO scrollbar pixels when removal is enabled")
         // Authentic full-width divider at y = 186 inside the pill span must also be restored intact!
@@ -247,9 +219,9 @@ final class HeaderFooterAndScrollbarTests: XCTestCase {
         }
 
         let out = try StitchEngine().stitchSync(
-            images: [makeGrayImage(width: w, height: h, pixels: f0), makeGrayImage(width: w, height: h, pixels: f1)]
+            images: [SyntheticImageFixtures.makeGrayImage(width: w, height: h, pixels: f0), SyntheticImageFixtures.makeGrayImage(width: w, height: h, pixels: f1)]
         ).get()
-        let outPx = grayPixels(out)
+        let outPx = SyntheticImageFixtures.grayPixels(out)
 
         let pillLeftovers = countDarkPixels(outPx, width: w, xRange: 112..<117, yRange: 18..<74, threshold: 200)
         XCTAssertEqual(pillLeftovers, 0, "Non-overlapped pill over uniform #EDEDED margin must be cleaned")
@@ -291,12 +263,12 @@ final class HeaderFooterAndScrollbarTests: XCTestCase {
         for y in 145..<275 { for x in 325..<328 { f2[y * w + x] = 148 } }
 
         let segs = [
-            ImageCompositor.Segment(image: makeGrayImage(width: w, height: h, pixels: f0), overlap: 0),
-            ImageCompositor.Segment(image: makeGrayImage(width: w, height: h, pixels: f1), overlap: ov - 1),
-            ImageCompositor.Segment(image: makeGrayImage(width: w, height: h, pixels: f2), overlap: ov),
+            ImageCompositor.Segment(image: SyntheticImageFixtures.makeGrayImage(width: w, height: h, pixels: f0), overlap: 0),
+            ImageCompositor.Segment(image: SyntheticImageFixtures.makeGrayImage(width: w, height: h, pixels: f1), overlap: ov - 1),
+            ImageCompositor.Segment(image: SyntheticImageFixtures.makeGrayImage(width: w, height: h, pixels: f2), overlap: ov),
         ]
         let cleanImg = try ImageCompositor.composite(segments: segs, width: w, removeScrollIndicator: true)
-        let cleanPx = grayPixels(cleanImg)
+        let cleanPx = SyntheticImageFixtures.grayPixels(cleanImg)
         let leftover = countDarkPixels(cleanPx, width: w, xRange: 322..<w, yRange: 0..<cleanImg.height, threshold: 215)
         XCTAssertEqual(leftover, 0, "Zero truncated middle or bottom scrollbar pixels may remain next to avatars")
     }

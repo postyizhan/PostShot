@@ -10,32 +10,30 @@ final class AppSettingsAndExportTests: XCTestCase {
 
     @MainActor
     func testDefaultValues() async throws {
-        let suiteName = "com.postshot.test.settings.\(UUID().uuidString)"
-        let ud = UserDefaults(suiteName: suiteName)!
-        let s = AppSettings(defaults: ud)
-        XCTAssertFalse(s.hasCompletedOnboarding)
-        XCTAssertFalse(s.deleteOriginalsAfterExport)
-        XCTAssertFalse(s.saveStitchedOnShare)
-        XCTAssertEqual(s.defaultExportFormat, .png)
-        XCTAssertTrue(s.soundEnabled)
-        XCTAssertTrue(s.hapticsEnabled)
-        ud.removePersistentDomain(forName: suiteName)
+        IsolatedDefaults.withIsolatedDefaults(prefix: "com.postshot.test.settings") { ud in
+            let s = AppSettings(defaults: ud)
+            XCTAssertFalse(s.hasCompletedOnboarding)
+            XCTAssertFalse(s.deleteOriginalsAfterExport)
+            XCTAssertFalse(s.saveStitchedOnShare)
+            XCTAssertEqual(s.defaultExportFormat, .png)
+            XCTAssertTrue(s.soundEnabled)
+            XCTAssertTrue(s.hapticsEnabled)
+        }
     }
 
     @MainActor
     func testPersistence() async throws {
-        let suiteName = "com.postshot.test.settings2.\(UUID().uuidString)"
-        let ud = UserDefaults(suiteName: suiteName)!
-        let s = AppSettings(defaults: ud)
-        s.hasCompletedOnboarding = true
-        s.defaultExportFormat = .heic
-        s.soundEnabled = false
+        IsolatedDefaults.withIsolatedDefaults(prefix: "com.postshot.test.settings2") { ud in
+            let s = AppSettings(defaults: ud)
+            s.hasCompletedOnboarding = true
+            s.defaultExportFormat = .heic
+            s.soundEnabled = false
 
-        let s2 = AppSettings(defaults: ud)
-        XCTAssertTrue(s2.hasCompletedOnboarding)
-        XCTAssertEqual(s2.defaultExportFormat, .heic)
-        XCTAssertFalse(s2.soundEnabled)
-        ud.removePersistentDomain(forName: suiteName)
+            let s2 = AppSettings(defaults: ud)
+            XCTAssertTrue(s2.hasCompletedOnboarding)
+            XCTAssertEqual(s2.defaultExportFormat, .heic)
+            XCTAssertFalse(s2.soundEnabled)
+        }
     }
 
     // MARK: - ExportFormat
@@ -58,82 +56,95 @@ final class AppSettingsAndExportTests: XCTestCase {
     func testExportFormatImageFormatMapping() {
         // PNG maps to .png (no quality param)
         if case .png = ExportFormat.png.imageFormat { } else { XCTFail("Expected .png") }
-        // HEIC maps to .heic(quality:)
-        if case .heic(let q) = ExportFormat.heic.imageFormat { XCTAssertGreaterThan(q, 0) } else { XCTFail() }
-        // JPEG maps to .jpeg(quality:)
-        if case .jpeg(let q) = ExportFormat.jpeg.imageFormat { XCTAssertGreaterThan(q, 0) } else { XCTFail() }
+        // HEIC maps to .heic(quality: 0.85)
+        if case .heic(let q) = ExportFormat.heic.imageFormat {
+            XCTAssertEqual(q, 0.85, accuracy: 0.0001)
+        } else { XCTFail("Expected .heic") }
+        // JPEG maps to .jpeg(quality: 0.90)
+        if case .jpeg(let q) = ExportFormat.jpeg.imageFormat {
+            XCTAssertEqual(q, 0.90, accuracy: 0.0001)
+        } else { XCTFail("Expected .jpeg") }
         // PDF maps to .pdf (no quality param)
         if case .pdf = ExportFormat.pdf.imageFormat { } else { XCTFail("Expected .pdf") }
     }
 
     @MainActor
     func testNewSettingsDefaultValues() async throws {
-        let suiteName = "com.postshot.test.settings.defaults.\(UUID().uuidString)"
-        let ud = UserDefaults(suiteName: suiteName)!
-        defer { ud.removePersistentDomain(forName: suiteName) }
-
-        let s = AppSettings(defaults: ud)
-        XCTAssertEqual(s.exportQuality, 0.85, accuracy: 0.0001)
-        XCTAssertEqual(s.targetAlbumName, "")
-        XCTAssertEqual(s.targetAlbumDisplayName, "所有照片")
-        XCTAssertEqual(s.originalCleanupPolicy, .keep)
-        XCTAssertTrue(s.removeScrollIndicatorByDefault)
-        XCTAssertFalse(s.backgroundKeepAliveEnabled)
+        IsolatedDefaults.withIsolatedDefaults(prefix: "com.postshot.test.settings.defaults") { ud in
+            let s = AppSettings(defaults: ud)
+            XCTAssertEqual(s.exportQuality, 0.85, accuracy: 0.0001)
+            XCTAssertEqual(s.targetAlbumName, "")
+            XCTAssertEqual(s.targetAlbumDisplayName, "所有照片")
+            XCTAssertEqual(s.originalCleanupPolicy, .keep)
+            XCTAssertTrue(s.removeScrollIndicatorByDefault)
+            XCTAssertFalse(s.backgroundKeepAliveEnabled)
+        }
     }
 
     @MainActor
     func testNewSettingsPersistenceAndClamping() async throws {
-        let suiteName = "com.postshot.test.settings.persist.\(UUID().uuidString)"
-        let ud = UserDefaults(suiteName: suiteName)!
-        defer { ud.removePersistentDomain(forName: suiteName) }
+        IsolatedDefaults.withIsolatedDefaults(prefix: "com.postshot.test.settings.persist") { ud in
+            let s = AppSettings(defaults: ud)
+            s.exportQuality = 0.62
+            s.targetAlbumName = "长截图"
+            s.originalCleanupPolicy = .cleanAfterExport
+            s.removeScrollIndicatorByDefault = false
+            s.backgroundKeepAliveEnabled = true
 
-        let s = AppSettings(defaults: ud)
-        s.exportQuality = 0.62
-        s.targetAlbumName = "长截图"
-        s.originalCleanupPolicy = .cleanAfterExport
-        s.removeScrollIndicatorByDefault = false
-        s.backgroundKeepAliveEnabled = true
+            let s2 = AppSettings(defaults: ud)
+            XCTAssertEqual(s2.exportQuality, 0.62, accuracy: 0.0001)
+            XCTAssertEqual(s2.targetAlbumName, "长截图")
+            XCTAssertEqual(s2.targetAlbumDisplayName, "长截图")
+            XCTAssertEqual(s2.originalCleanupPolicy, .cleanAfterExport)
+            XCTAssertTrue(s2.deleteOriginalsAfterExport)
+            XCTAssertFalse(s2.removeScrollIndicatorByDefault)
+            XCTAssertTrue(s2.backgroundKeepAliveEnabled)
 
-        let s2 = AppSettings(defaults: ud)
-        XCTAssertEqual(s2.exportQuality, 0.62, accuracy: 0.0001)
-        XCTAssertEqual(s2.targetAlbumName, "长截图")
-        XCTAssertEqual(s2.targetAlbumDisplayName, "长截图")
-        XCTAssertEqual(s2.originalCleanupPolicy, .cleanAfterExport)
-        XCTAssertTrue(s2.deleteOriginalsAfterExport)
-        XCTAssertFalse(s2.removeScrollIndicatorByDefault)
-        XCTAssertTrue(s2.backgroundKeepAliveEnabled)
+            s2.exportQuality = 0.01
+            XCTAssertEqual(s2.exportQuality, 0.1, accuracy: 0.0001)
+            s2.exportQuality = 2.5
+            XCTAssertEqual(s2.exportQuality, 1.0, accuracy: 0.0001)
+        }
+    }
 
-        s2.exportQuality = 0.01
-        XCTAssertEqual(s2.exportQuality, 0.1, accuracy: 0.0001)
-        s2.exportQuality = 2.5
-        XCTAssertEqual(s2.exportQuality, 1.0, accuracy: 0.0001)
+    @MainActor
+    func testExportQualityHandlesNaNAndCorruptDefaults() {
+        IsolatedDefaults.withIsolatedDefaults(prefix: "com.postshot.test.settings.quality") { ud in
+            let s = AppSettings(defaults: ud)
+            s.exportQuality = 0.6
+            s.exportQuality = .nan
+            XCTAssertTrue(s.exportQuality.isFinite)
+            XCTAssertEqual(s.exportQuality, 0.85, accuracy: 0.0001)
+            XCTAssertEqual(AppSettings(defaults: ud).exportQuality, 0.85, accuracy: 0.0001)
+
+            ud.set("corrupt-quality", forKey: "settings.exportQuality")
+            XCTAssertEqual(AppSettings(defaults: ud).exportQuality, 0.85, accuracy: 0.0001)
+        }
     }
 
     @MainActor
     func testBeautifyPreferencesDefaultAndPersistence() {
-        let suiteName = "com.postshot.test.beautify.\(UUID().uuidString)"
-        let ud = UserDefaults(suiteName: suiteName)!
-        defer { ud.removePersistentDomain(forName: suiteName) }
+        IsolatedDefaults.withIsolatedDefaults(prefix: "com.postshot.test.beautify") { ud in
+            let fresh = AppSettings(defaults: ud)
+            XCTAssertEqual(fresh.beautifyPreferences, .defaultPreset)
+            XCTAssertEqual(fresh.beautifyPreferences, EditorBeautifyPreferences(cornerRadius: 0, shadow: false, frame: false, background: .auto))
+            XCTAssertTrue(fresh.beautifyPreferences.isOriginal)
 
-        let fresh = AppSettings(defaults: ud)
-        XCTAssertEqual(fresh.beautifyPreferences, .defaultPreset)
-        XCTAssertEqual(fresh.beautifyPreferences, EditorBeautifyPreferences(cornerRadius: 0, shadow: false, frame: false, background: .auto))
-        XCTAssertTrue(fresh.beautifyPreferences.isOriginal)
+            let custom = EditorBeautifyPreferences(cornerRadius: 16, shadow: true, frame: true, background: .dark)
+            fresh.beautifyPreferences = custom
+            XCTAssertEqual(AppSettings(defaults: ud).beautifyPreferences, custom)
 
-        let custom = EditorBeautifyPreferences(cornerRadius: 16, shadow: true, frame: true, background: .dark)
-        fresh.beautifyPreferences = custom
-        XCTAssertEqual(AppSettings(defaults: ud).beautifyPreferences, custom)
+            fresh.beautifyPreferences = .original
+            let restoredOriginal = AppSettings(defaults: ud).beautifyPreferences
+            XCTAssertEqual(restoredOriginal, .original)
+            XCTAssertTrue(restoredOriginal.isOriginal)
 
-        fresh.beautifyPreferences = .original
-        let restoredOriginal = AppSettings(defaults: ud).beautifyPreferences
-        XCTAssertEqual(restoredOriginal, .original)
-        XCTAssertTrue(restoredOriginal.isOriginal)
-
-        ud.set(-12.0, forKey: "settings.beautifyCornerRadius")
-        ud.set("invalid", forKey: "settings.beautifyBackground")
-        let clamped = AppSettings(defaults: ud).beautifyPreferences
-        XCTAssertEqual(clamped.cornerRadius, 0)
-        XCTAssertEqual(clamped.background, .auto)
+            ud.set(-12.0, forKey: "settings.beautifyCornerRadius")
+            ud.set("invalid", forKey: "settings.beautifyBackground")
+            let clamped = AppSettings(defaults: ud).beautifyPreferences
+            XCTAssertEqual(clamped.cornerRadius, 0)
+            XCTAssertEqual(clamped.background, .auto)
+        }
     }
 
     func testEditorMarkupStateBeautifyRoundTrip() {
@@ -155,52 +166,35 @@ final class AppSettingsAndExportTests: XCTestCase {
 
     @MainActor
     func testCleanupPolicyBidirectionalSync() async throws {
-        let suiteName = "com.postshot.test.settings.sync.\(UUID().uuidString)"
-        let ud = UserDefaults(suiteName: suiteName)!
-        defer { ud.removePersistentDomain(forName: suiteName) }
-
-        let s = AppSettings(defaults: ud)
-        s.deleteOriginalsAfterExport = true
-        XCTAssertEqual(s.originalCleanupPolicy, .cleanAfterExport)
-
-        s.deleteOriginalsAfterExport = false
-        XCTAssertEqual(s.originalCleanupPolicy, .keep)
-
-        s.originalCleanupPolicy = .cleanAfterExport
-        XCTAssertTrue(s.deleteOriginalsAfterExport)
-
-        s.originalCleanupPolicy = .keep
-        XCTAssertFalse(s.deleteOriginalsAfterExport)
+        IsolatedDefaults.withIsolatedDefaults(prefix: "com.postshot.test.settings.sync") { ud in
+            let s = AppSettings(defaults: ud)
+            s.deleteOriginalsAfterExport = true
+            XCTAssertEqual(s.originalCleanupPolicy, .cleanAfterExport)
+            s.deleteOriginalsAfterExport = false
+            XCTAssertEqual(s.originalCleanupPolicy, .keep)
+            s.originalCleanupPolicy = .cleanAfterExport
+            XCTAssertTrue(s.deleteOriginalsAfterExport)
+            s.originalCleanupPolicy = .keep
+            XCTAssertFalse(s.deleteOriginalsAfterExport)
+        }
     }
 
     @MainActor
     func testLegacyCleanupMigrations() async throws {
-        let suiteName = "com.postshot.test.settings.legacy.\(UUID().uuidString)"
-        let ud = UserDefaults(suiteName: suiteName)!
-        defer { ud.removePersistentDomain(forName: suiteName) }
-        ud.set(true, forKey: "settings.deleteOriginalsAfterExport")
-
-        let s = AppSettings(defaults: ud)
-        XCTAssertEqual(s.originalCleanupPolicy, .cleanAfterExport)
-        XCTAssertTrue(s.deleteOriginalsAfterExport)
-
-        let suite2 = "com.postshot.test.settings.legacy2.\(UUID().uuidString)"
-        let ud2 = UserDefaults(suiteName: suite2)!
-        defer { ud2.removePersistentDomain(forName: suite2) }
-        ud2.set("immediateCacheOnly", forKey: "settings.originalCleanupPolicy")
-
-        let s2 = AppSettings(defaults: ud2)
-        XCTAssertEqual(s2.originalCleanupPolicy, .cleanAfterExport)
-        XCTAssertTrue(s2.deleteOriginalsAfterExport)
-
-        let suite3 = "com.postshot.test.settings.legacy3.\(UUID().uuidString)"
-        let ud3 = UserDefaults(suiteName: suite3)!
-        defer { ud3.removePersistentDomain(forName: suite3) }
-        ud3.set("recentlyDeleted", forKey: "settings.originalCleanupPolicy")
-
-        let s3 = AppSettings(defaults: ud3)
-        XCTAssertEqual(s3.originalCleanupPolicy, .cleanAfterExport)
-        XCTAssertTrue(s3.deleteOriginalsAfterExport)
+        IsolatedDefaults.withIsolatedDefaults(prefix: "com.postshot.test.settings.legacy") { ud in
+            ud.set(true, forKey: "settings.deleteOriginalsAfterExport")
+            let s = AppSettings(defaults: ud)
+            XCTAssertEqual(s.originalCleanupPolicy, .cleanAfterExport)
+            XCTAssertTrue(s.deleteOriginalsAfterExport)
+        }
+        for legacyValue in ["immediateCacheOnly", "recentlyDeleted"] {
+            IsolatedDefaults.withIsolatedDefaults(prefix: "com.postshot.test.settings.legacy") { ud in
+                ud.set(legacyValue, forKey: "settings.originalCleanupPolicy")
+                let s = AppSettings(defaults: ud)
+                XCTAssertEqual(s.originalCleanupPolicy, .cleanAfterExport)
+                XCTAssertTrue(s.deleteOriginalsAfterExport)
+            }
+        }
     }
 
     func testExportFormatQualityClampingAndMetadata() {
@@ -241,32 +235,30 @@ final class AppSettingsAndExportTests: XCTestCase {
 
     @MainActor
     func testExportDraftOptionsIsolatedFromAppSettings() {
-        let suiteName = "com.postshot.test.exportdraft.\(UUID().uuidString)"
-        let ud = UserDefaults(suiteName: suiteName)!
-        defer { ud.removePersistentDomain(forName: suiteName) }
+        IsolatedDefaults.withIsolatedDefaults(prefix: "com.postshot.test.exportdraft") { ud in
+            let settings = AppSettings(defaults: ud)
+            settings.defaultExportFormat = .heic
+            settings.exportQuality = 0.75
+            settings.targetAlbumName = "PostShot"
 
-        let settings = AppSettings(defaults: ud)
-        settings.defaultExportFormat = .heic
-        settings.exportQuality = 0.75
-        settings.targetAlbumName = "PostShot"
+            var draft = ExportDraftOptions(settings: settings)
+            XCTAssertEqual(draft.format, .heic)
+            XCTAssertEqual(draft.quality, 0.75, accuracy: 0.0001)
+            XCTAssertEqual(draft.albumName, "PostShot")
+            XCTAssertEqual(draft.albumDisplayName, "PostShot")
 
-        var draft = ExportDraftOptions(settings: settings)
-        XCTAssertEqual(draft.format, .heic)
-        XCTAssertEqual(draft.quality, 0.75, accuracy: 0.0001)
-        XCTAssertEqual(draft.albumName, "PostShot")
-        XCTAssertEqual(draft.albumDisplayName, "PostShot")
+            draft.format = .jpeg
+            draft.quality = 0.55
+            draft.albumName = "临时导出相册"
 
-        draft.format = .jpeg
-        draft.quality = 0.55
-        draft.albumName = "临时导出相册"
+            XCTAssertEqual(settings.defaultExportFormat, .heic)
+            XCTAssertEqual(settings.exportQuality, 0.75, accuracy: 0.0001)
+            XCTAssertEqual(settings.targetAlbumName, "PostShot")
 
-        XCTAssertEqual(settings.defaultExportFormat, .heic)
-        XCTAssertEqual(settings.exportQuality, 0.75, accuracy: 0.0001)
-        XCTAssertEqual(settings.targetAlbumName, "PostShot")
-
-        draft.albumName = ""
-        XCTAssertEqual(draft.albumDisplayName, "所有照片")
-        XCTAssertEqual(settings.targetAlbumName, "PostShot")
+            draft.albumName = ""
+            XCTAssertEqual(draft.albumDisplayName, "所有照片")
+            XCTAssertEqual(settings.targetAlbumName, "PostShot")
+        }
     }
 
     @MainActor
@@ -326,14 +318,13 @@ final class AppSettingsAndExportTests: XCTestCase {
         XCTAssertNotNil(saved)
         XCTAssertEqual(store.count, 1)
 
-        let dirPattern = FileManager.default.temporaryDirectory
-        let beforeDirs = try FileManager.default.contentsOfDirectory(atPath: dirPattern.path)
-            .filter { $0.hasPrefix("PostShotCapture-") }
-        XCTAssertFalse(beforeDirs.isEmpty)
+        let oldDir = store.storageDirectoryURL
+        XCTAssertTrue(FileManager.default.fileExists(atPath: oldDir.path))
 
         store.reset()
         XCTAssertEqual(store.count, 0)
         XCTAssertNil(store.loadCGImage(at: 0))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: oldDir.path))
     }
 
     // MARK: - ImageExporter

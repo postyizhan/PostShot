@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import CoreGraphics
-import ImageIO
-import UniformTypeIdentifiers
 import XCTest
 @testable import PostShot
 
@@ -10,19 +8,6 @@ import XCTest
 final class BackfillAndUniversalStitchTests: XCTestCase {
 
     // MARK: - Helpers
-
-    private func makeGrayImage(width: Int, height: Int, pixels: [UInt8]) -> CGImage {
-        var copy = pixels
-        return copy.withUnsafeMutableBytes { ptr -> CGImage in
-            let ctx = CGContext(
-                data: ptr.baseAddress, width: width, height: height,
-                bitsPerComponent: 8, bytesPerRow: width,
-                space: CGColorSpaceCreateDeviceGray(),
-                bitmapInfo: CGImageAlphaInfo.none.rawValue
-            )!
-            return ctx.makeImage()!
-        }
-    }
 
     private func makeScrollSource(width: Int, height: Int, seed: UInt64) -> CGImage {
         var pixels = [UInt8](repeating: 0, count: width * height)
@@ -34,34 +19,7 @@ final class BackfillAndUniversalStitchTests: XCTestCase {
                 pixels[y * width + x] = rowBase &+ UInt8((state >> 33) & 0x3F)
             }
         }
-        return makeGrayImage(width: width, height: height, pixels: pixels)
-    }
-
-    private func crop(_ image: CGImage, startRow: Int, height: Int) -> CGImage {
-        image.cropping(to: CGRect(x: 0, y: startRow, width: image.width, height: height))!
-    }
-
-    private func grayPixels(_ image: CGImage) -> [UInt8] {
-        let w = image.width, h = image.height
-        var out = [UInt8](repeating: 0, count: w * h)
-        out.withUnsafeMutableBytes { ptr in
-            let ctx = CGContext(
-                data: ptr.baseAddress, width: w, height: h,
-                bitsPerComponent: 8, bytesPerRow: w,
-                space: CGColorSpaceCreateDeviceGray(),
-                bitmapInfo: CGImageAlphaInfo.none.rawValue
-            )!
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        }
-        return out
-    }
-
-    private func encodePNG(_ image: CGImage) -> Data {
-        let data = NSMutableData()
-        let dest = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)!
-        CGImageDestinationAddImage(dest, image, nil)
-        XCTAssertTrue(CGImageDestinationFinalize(dest))
-        return data as Data
+        return SyntheticImageFixtures.makeGrayImage(width: width, height: height, pixels: pixels)
     }
 
     // MARK: - 1. Midpoint Seam Eliminates Residual Separator Lines
@@ -78,7 +36,7 @@ final class BackfillAndUniversalStitchTests: XCTestCase {
             for y in (windowH - 2)..<windowH {
                 for x in 0..<w { px[y * w + x] = 200 }
             }
-            return self.makeGrayImage(width: w, height: windowH, pixels: px)
+            return SyntheticImageFixtures.makeGrayImage(width: w, height: windowH, pixels: px)
         }
         let segments = [
             ImageCompositor.Segment(image: makeFrameWithEdgeHairlines(), overlap: 0),
@@ -86,7 +44,7 @@ final class BackfillAndUniversalStitchTests: XCTestCase {
             ImageCompositor.Segment(image: makeFrameWithEdgeHairlines(), overlap: overlap),
         ]
         let out = try ImageCompositor.composite(segments: segments, width: w)
-        let px = grayPixels(out)
+        let px = SyntheticImageFixtures.grayPixels(out)
         for y in 4..<(out.height - 4) {
             let rowAvg = (0..<w).reduce(0) { $0 + Int(px[y * w + $1]) } / w
             XCTAssertEqual(rowAvg, 237, accuracy: 2, "Interior row \(y) must have no residual seam line")
@@ -130,12 +88,12 @@ final class BackfillAndUniversalStitchTests: XCTestCase {
                     px[y * w + x] = 35
                 }
             }
-            return makeGrayImage(width: w, height: h, pixels: px)
+            return SyntheticImageFixtures.makeGrayImage(width: w, height: h, pixels: px)
         }
         // Append 2 dark Control Center outlier frames at the end (user stopping recording).
         let ccPixels = (0..<(w * h)).map { idx -> UInt8 in UInt8(45 + ((idx / w) % 23)) }
-        frames.append(makeGrayImage(width: w, height: h, pixels: ccPixels))
-        frames.append(makeGrayImage(width: w, height: h, pixels: ccPixels))
+        frames.append(SyntheticImageFixtures.makeGrayImage(width: w, height: h, pixels: ccPixels))
+        frames.append(SyntheticImageFixtures.makeGrayImage(width: w, height: h, pixels: ccPixels))
 
         let (top, bottom) = FixedBarDetector.detectFractions(frames)
         XCTAssertEqual(top, Float(topBar) / Float(h) + 0.005, accuracy: 0.015,
@@ -159,9 +117,9 @@ final class BackfillAndUniversalStitchTests: XCTestCase {
                 }
             }
         }
-        let source = makeGrayImage(width: w, height: tallH, pixels: px)
-        let top = crop(source, startRow: 0, height: winH)
-        let bottom = crop(source, startRow: winH - knownOverlap, height: winH)
+        let source = SyntheticImageFixtures.makeGrayImage(width: w, height: tallH, pixels: px)
+        let top = SyntheticImageFixtures.crop(source, startRow: 0, height: winH)
+        let bottom = SyntheticImageFixtures.crop(source, startRow: winH - knownOverlap, height: winH)
 
         let result = OverlapDetector.detect(top: top, bottom: bottom)
         XCTAssertEqual(result.status, .matched)
@@ -173,9 +131,9 @@ final class BackfillAndUniversalStitchTests: XCTestCase {
     func testEngineSkipsControlCenterOutliersAtStartMiddleAndEnd() {
         let w = 64, winH = 360
         let source = makeScrollSource(width: w, height: 1200, seed: 303)
-        let p0 = crop(source, startRow: 0, height: winH)
-        let p1 = crop(source, startRow: 200, height: winH)   // 160 overlap with p0
-        let p2 = crop(source, startRow: 400, height: winH)   // 160 overlap with p1
+        let p0 = SyntheticImageFixtures.crop(source, startRow: 0, height: winH)
+        let p1 = SyntheticImageFixtures.crop(source, startRow: 200, height: winH)   // 160 overlap with p0
+        let p2 = SyntheticImageFixtures.crop(source, startRow: 400, height: winH)   // 160 overlap with p1
         let ccA = makeScrollSource(width: w, height: winH, seed: 9001)
         let ccB = makeScrollSource(width: w, height: winH, seed: 9002)
         let ccC = makeScrollSource(width: w, height: winH, seed: 9003)
@@ -201,10 +159,10 @@ final class BackfillAndUniversalStitchTests: XCTestCase {
         // Pool indices 0...6 advance by 150px each (210px overlap between adjacent pool frames).
         // Primary selection skipped 1..3 -> p0 (start=0) vs p4 (start=600) has ZERO direct overlap!
         // Pool index 6 (start=900) is the true bottom of the page; pool index 7 is Control Center!
-        var poolImages: [CGImage] = (0...6).map { crop(source, startRow: $0 * 150, height: winH) }
+        var poolImages: [CGImage] = (0...6).map { SyntheticImageFixtures.crop(source, startRow: $0 * 150, height: winH) }
         poolImages.append(makeScrollSource(width: w, height: winH, seed: 8888))
         for img in poolImages {
-            XCTAssertNotNil(store.append(encodePNG(img)))
+            XCTAssertNotNil(store.append(SyntheticImageFixtures.encodePNG(img)))
         }
 
         let sparseIndices = [0, 4, 7]
@@ -239,9 +197,9 @@ final class BackfillAndUniversalStitchTests: XCTestCase {
         // Pool index 0 is Control Center; pool index 1 is the true page head (startRow=0);
         // pool indices 2..4 advance by 150px each. Primary sparse list missed index 1: [0(CC), 3, 4].
         var poolImages: [CGImage] = [makeScrollSource(width: w, height: winH, seed: 9991)]
-        poolImages.append(contentsOf: (0...3).map { crop(source, startRow: $0 * 150, height: winH) })
+        poolImages.append(contentsOf: (0...3).map { SyntheticImageFixtures.crop(source, startRow: $0 * 150, height: winH) })
         for img in poolImages {
-            XCTAssertNotNil(store.append(encodePNG(img)))
+            XCTAssertNotNil(store.append(SyntheticImageFixtures.encodePNG(img)))
         }
 
         let sparseIndices = [0, 3, 4]

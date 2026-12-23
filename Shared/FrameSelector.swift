@@ -115,13 +115,9 @@ enum FrameSelector {
         config: Config = Config()
     ) -> Decision {
         guard timestamp.isFinite else { return .skipThrottled }
-        // Hard cap wins even on the very first frame when maxFrames <= 0.
-        if config.maxFrames <= 0 { return .skipCapped }
-        // First frame of the recording is always a keyframe (nothing to compare against).
+        // Check the hard cap before accepting even the first keyframe.
+        guard config.maxFrames > 0, (state?.keptCount ?? 0) < config.maxFrames else { return .skipCapped }
         guard let last = state else { return .keep }
-
-        // Hard cap wins over everything: once full, drop the rest.
-        if last.keptCount >= config.maxFrames { return .skipCapped }
 
         let sharedCount = min(signature.count, last.signature.count)
         let grid = activeGrid(count: sharedCount, config: config)

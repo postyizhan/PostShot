@@ -155,11 +155,14 @@ final class FrameBridgeTransport: @unchecked Sendable {
         do {
             let params = NWParameters.tcp
             params.requiredInterfaceType = .loopback
+            // Simulator resets loopback connections before the accept callback with acceptLocalOnly.
+            // Both environments still bind to lo0/127.0.0.1 and validate the peer in accept(_:...).
+            #if !targetEnvironment(simulator)
             params.acceptLocalOnly = true
+            #endif
             params.allowLocalEndpointReuse = true
-            if port != 0, let nwPort = NWEndpoint.Port(rawValue: port) {
-                params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: nwPort)
-            }
+            let nwPort = NWEndpoint.Port(rawValue: port) ?? .any
+            params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: nwPort)
             let newListener = try NWListener(using: params)
             listener = newListener
             onEvent(.state("启动中…"))

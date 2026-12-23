@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import Testing
 import XCTest
 @testable import PostShot
 
@@ -29,31 +30,25 @@ final class AppIntentsTests: XCTestCase {
         XCTAssertFalse(coordinator.consumeIfMatching(.autoStitchLatest))
     }
 
-    @MainActor
-    func testOpenAutoStitchIntentEnqueuesRoute() async throws {
-        let previousSink = AppRouteCoordinator.intentSink
-        defer { AppRouteCoordinator.intentSink = previousSink }
-
-        var received: [AppShortcutRoute] = []
-        AppRouteCoordinator.intentSink = { received.append($0) }
-
-        _ = try await OpenAutoStitchIntent().perform()
-        XCTAssertEqual(received, [.autoStitchLatest])
-    }
-
-    @MainActor
-    func testOpenCaptureStudioIntentEnqueuesRoute() async throws {
-        let previousSink = AppRouteCoordinator.intentSink
-        defer { AppRouteCoordinator.intentSink = previousSink }
-
-        var received: [AppShortcutRoute] = []
-        AppRouteCoordinator.intentSink = { received.append($0) }
-
-        _ = try await OpenCaptureStudioIntent().perform()
-        XCTAssertEqual(received, [.openCaptureStudio])
-    }
-
     func testShortcutsProviderRegistersTwoShortcuts() {
         XCTAssertEqual(PostShotShortcuts.appShortcuts.count, 2)
+    }
+}
+
+// Both intents temporarily replace the same process-wide callback across an await.
+@MainActor
+@Suite(.serialized)
+struct IntentDeliveryTests {
+    @Test(arguments: [AppShortcutRoute.autoStitchLatest, .openCaptureStudio])
+    func intentEnqueuesOnlyRequestedRoute(route: AppShortcutRoute) async throws {
+        let previousSink = AppRouteCoordinator.intentSink
+        defer { AppRouteCoordinator.intentSink = previousSink }
+        var received: [AppShortcutRoute] = []
+        AppRouteCoordinator.intentSink = { received.append($0) }
+        switch route {
+        case .autoStitchLatest: _ = try await OpenAutoStitchIntent().perform()
+        case .openCaptureStudio: _ = try await OpenCaptureStudioIntent().perform()
+        }
+        #expect(received == [route])
     }
 }

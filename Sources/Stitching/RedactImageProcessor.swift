@@ -164,13 +164,8 @@ enum RedactImageProcessor {
         guard targetW > 0, targetH > 0 else { return nil }
 
         if targetH <= maxTile {
-            guard let single = renderStrip(
-                from: baseImage,
-                stripRect: target,
-                padding: padding,
-                filter: filter
-            ) else { return nil }
-            return (single, target)
+            return renderStrip(from: baseImage, stripRect: target, padding: padding, filter: filter)
+                .map { ($0, target) }
         }
 
         let (bytes, overflow) = Int64(targetW).multipliedReportingOverflow(by: Int64(targetH) * 4)

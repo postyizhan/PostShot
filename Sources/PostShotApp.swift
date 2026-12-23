@@ -17,7 +17,7 @@ struct PostShotApp: App {
     var body: some Scene {
         WindowGroup {
             TabView(selection: $selectedTab) {
-                ContentView(selectedTab: $selectedTab)
+                ContentView()
                     .tabItem { Label("拼图", systemImage: "photo.on.rectangle.angled") }
                     .tag(0)
                 CaptureView(server: bridgeServer)

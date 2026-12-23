@@ -20,7 +20,7 @@ final class HighOverlapStitchTests: XCTestCase {
                 pixels[y * width + x] = rowBase &+ (next() & 0x3F)
             }
         }
-        return makeGrayCGImage(pixels: &pixels, width: width, height: height)
+        return SyntheticImageFixtures.makeGrayCGImage(pixels: &pixels, width: width, height: height)
     }
 
     private func makeSmoothImage(width: Int, height: Int) -> CGImage {
@@ -31,36 +31,7 @@ final class HighOverlapStitchTests: XCTestCase {
                 pixels[y * width + x] = UInt8(max(0, min(255, v * 255)))
             }
         }
-        return makeGrayCGImage(pixels: &pixels, width: width, height: height)
-    }
-
-    private func makeGrayCGImage(pixels: inout [UInt8], width: Int, height: Int) -> CGImage {
-        pixels.withUnsafeMutableBytes { ptr -> CGImage in
-            let ctx = CGContext(
-                data: ptr.baseAddress, width: width, height: height,
-                bitsPerComponent: 8, bytesPerRow: width,
-                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
-            )!
-            return ctx.makeImage()!
-        }
-    }
-
-    private func crop(_ source: CGImage, startRow: Int, height: Int) -> CGImage {
-        source.cropping(to: CGRect(x: 0, y: startRow, width: source.width, height: height))!
-    }
-
-    private func grayPixels(_ image: CGImage) -> [UInt8] {
-        let w = image.width, h = image.height
-        var pixels = [UInt8](repeating: 0, count: w * h)
-        pixels.withUnsafeMutableBytes { ptr in
-            let ctx = CGContext(
-                data: ptr.baseAddress, width: w, height: h,
-                bitsPerComponent: 8, bytesPerRow: w,
-                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
-            )!
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        }
-        return pixels
+        return SyntheticImageFixtures.makeGrayCGImage(pixels: &pixels, width: width, height: height)
     }
 
     func testDetectsHighOverlap96And98Percent() {
@@ -72,15 +43,15 @@ final class HighOverlapStitchTests: XCTestCase {
         for knownOverlap in [384, 392] {
             let start = windowHeight - knownOverlap
             let texResult = OverlapDetector.detect(
-                top: crop(textured, startRow: 0, height: windowHeight),
-                bottom: crop(textured, startRow: start, height: windowHeight)
+                top: SyntheticImageFixtures.crop(textured, startRow: 0, height: windowHeight),
+                bottom: SyntheticImageFixtures.crop(textured, startRow: start, height: windowHeight)
             )
             XCTAssertEqual(texResult.status, .matched)
             XCTAssertEqual(texResult.overlap, knownOverlap, accuracy: 2)
 
             let smoothResult = OverlapDetector.detect(
-                top: crop(smooth, startRow: 0, height: windowHeight),
-                bottom: crop(smooth, startRow: start, height: windowHeight)
+                top: SyntheticImageFixtures.crop(smooth, startRow: 0, height: windowHeight),
+                bottom: SyntheticImageFixtures.crop(smooth, startRow: start, height: windowHeight)
             )
             XCTAssertEqual(smoothResult.status, .matched)
             XCTAssertEqual(smoothResult.overlap, knownOverlap, accuracy: 2)
@@ -90,8 +61,8 @@ final class HighOverlapStitchTests: XCTestCase {
     func testDetects99PercentMicroScrollOverlapAndStitches() {
         let width = 64, windowHeight = 400, knownOverlap = 396
         let tall = makeImage(width: width, height: 1000, seed: 81)
-        let top = crop(tall, startRow: 0, height: windowHeight)
-        let bottom = crop(tall, startRow: windowHeight - knownOverlap, height: windowHeight)
+        let top = SyntheticImageFixtures.crop(tall, startRow: 0, height: windowHeight)
+        let bottom = SyntheticImageFixtures.crop(tall, startRow: windowHeight - knownOverlap, height: windowHeight)
 
         let match = OverlapDetector.detect(top: top, bottom: bottom)
         XCTAssertEqual(match.status, .matched)
@@ -108,15 +79,15 @@ final class HighOverlapStitchTests: XCTestCase {
     func testNearDuplicateWithLocalizedStatusNoiseIsSkippedAsDuplicate() {
         let width = 64, windowHeight = 400
         let tall = makeImage(width: width, height: 900, seed: 88)
-        let first = crop(tall, startRow: 0, height: windowHeight)
-        var noisyPixels = grayPixels(first)
+        let first = SyntheticImageFixtures.crop(tall, startRow: 0, height: windowHeight)
+        var noisyPixels = SyntheticImageFixtures.grayPixels(first)
         for y in 2..<14 {
             for x in 4..<14 {
                 noisyPixels[y * width + x] = noisyPixels[y * width + x] &+ 120
             }
         }
-        let noisySecond = makeGrayCGImage(pixels: &noisyPixels, width: width, height: windowHeight)
-        let third = crop(tall, startRow: 120, height: windowHeight)
+        let noisySecond = SyntheticImageFixtures.makeGrayCGImage(pixels: &noisyPixels, width: width, height: windowHeight)
+        let third = SyntheticImageFixtures.crop(tall, startRow: 120, height: windowHeight)
 
         let bufA = PixelBuffer.from(first)!
         let bufB = PixelBuffer.from(noisySecond)!
@@ -150,9 +121,9 @@ final class HighOverlapStitchTests: XCTestCase {
                 pixels[y * width + x] = template[ty * width + x] &+ unique
             }
         }
-        let tall = makeGrayCGImage(pixels: &pixels, width: width, height: totalHeight)
-        let top = crop(tall, startRow: 0, height: windowHeight)
-        let bottom = crop(tall, startRow: 4, height: windowHeight)
+        let tall = SyntheticImageFixtures.makeGrayCGImage(pixels: &pixels, width: width, height: totalHeight)
+        let top = SyntheticImageFixtures.crop(tall, startRow: 0, height: windowHeight)
+        let bottom = SyntheticImageFixtures.crop(tall, startRow: 4, height: windowHeight)
 
         let result = OverlapDetector.detect(top: top, bottom: bottom)
         XCTAssertEqual(result.status, .matched)

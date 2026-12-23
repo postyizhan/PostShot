@@ -338,6 +338,9 @@ extension StitchEditorView {
             currentTargets: { model.markup.autoRedactTargets },
             applyRegions: { regions in
                 model.markup.autoRedactRegions = regions
+                if let warning = redactController.lastScanWarning {
+                    showToast(warning, isError: true)
+                }
                 if mode == .edit {
                     undoStack.replaceCurrent(with: currentEditorSnapshot)
                 }

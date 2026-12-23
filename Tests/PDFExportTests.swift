@@ -35,7 +35,6 @@ final class PDFExportTests: XCTestCase {
         XCTAssertEqual(data.prefix(5), Data("%PDF-".utf8))
 
         let document = try XCTUnwrap(makePDFDocument(from: data))
-        XCTAssertGreaterThanOrEqual(document.numberOfPages, 2)
         XCTAssertEqual(document.numberOfPages, 2)
 
         let firstPage = try XCTUnwrap(document.page(at: 1))
@@ -49,8 +48,9 @@ final class PDFExportTests: XCTestCase {
         let data = try ImageExporter.export(image, as: .pdf)
         let document = PDFExportDocument(data: data)
         XCTAssertEqual(PDFExportDocument.readableContentTypes, [.pdf])
-        XCTAssertEqual(document.data, data)
-        XCTAssertEqual(document.data.prefix(5), Data("%PDF-".utf8))
+        let wrapper = document.makeFileWrapper()
+        XCTAssertEqual(wrapper.regularFileContents, data)
+        XCTAssertEqual(wrapper.regularFileContents?.prefix(5), Data("%PDF-".utf8))
     }
 
     private func makePDFDocument(from data: Data) -> CGPDFDocument? {

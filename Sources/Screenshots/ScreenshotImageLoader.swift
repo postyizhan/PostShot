@@ -104,15 +104,9 @@ enum ScreenshotImageLoader {
             return
         }
 
-        let options = PHImageRequestOptions()
-        options.isNetworkAccessAllowed = true
-        options.deliveryMode = .highQualityFormat
-        options.isSynchronous = false
-        options.version = .current
-
         let requestID = manager.requestImageDataAndOrientation(
             for: asset,
-            options: options
+            options: originalImageOptions()
         ) { data, _, orientation, info in
             if let isDegraded = info?[PHImageResultIsDegradedKey] as? Bool, isDegraded {
                 return
@@ -137,6 +131,15 @@ enum ScreenshotImageLoader {
         if shouldCancel {
             manager.cancelImageRequest(requestID)
         }
+    }
+
+    private static func originalImageOptions() -> PHImageRequestOptions {
+        let options = PHImageRequestOptions()
+        options.isNetworkAccessAllowed = true
+        options.deliveryMode = .highQualityFormat
+        options.isSynchronous = false
+        options.version = .current
+        return options
     }
 
     private static func cancelImageRequest(

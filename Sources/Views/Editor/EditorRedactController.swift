@@ -81,10 +81,8 @@ final class EditorRedactController {
 
         scanTask = Task {
             let scanResult = await AutoRedactDetector.scan(in: cgImage)
-            guard !Task.isCancelled else {
-                isScanningRedact = false
-                return
-            }
+            // A replacement scan may already own the loading indicator.
+            guard !Task.isCancelled else { return }
             var regions = scanResult.regions
             lastScanWarning = scanResult.failedBandCount > 0 ? "部分区域识别失败，请手动检查" : nil
             let targets = currentTargets()

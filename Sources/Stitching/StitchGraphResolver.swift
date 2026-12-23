@@ -120,24 +120,7 @@ enum StitchGraphResolver {
             canonicalSize: baseCtx.canonicalSize,
             adjacentCache: oriented.adjacentCache
         )
-        let maxSkip = max(0, ctx.options.maxSkippedOutliers)
-        let trailingMaxSkip = maxSkip == 0 ? 0 : max(
-            maxSkip,
-            ctx.options.maxTrailingOutliers ?? (ctx.options.backfill != nil ? 12 : maxSkip)
-        )
-        let leadingMaxSkip = oriented.orderAdjustment == .reversed ? trailingMaxSkip : maxSkip
-        let monotonic: Result<ResolvedChain, StitchEngine.StitchError>
-        switch findInitialConnection(nodes: oriented.nodes, maxSkip: maxSkip, leadingMaxSkip: leadingMaxSkip, ctx: ctx) {
-        case .failure(let error):
-            monotonic = .failure(error)
-        case .success(let start):
-            monotonic = walkChain(
-                nodes: oriented.nodes, initial: start, maxSkip: maxSkip,
-                trailingMaxSkip: trailingMaxSkip, ctx: ctx,
-                orderAdjustment: oriented.orderAdjustment,
-                resolvedOrder: oriented.resolvedOrder, progress: progress
-            )
-        }
+        let monotonic = resolveMonotonic(oriented, ctx: ctx, progress: progress)
         if case .failure(.cancelled) = monotonic { return .failure(.cancelled) }
         let nonBacktrackSkips = (try? monotonic.get()).map { $0.skippedIndices.count - $0.backtrackSkippedCount } ?? Int.max
         let currentSkips = (try? monotonic.get())?.skippedIndices.count ?? Int.max
@@ -162,6 +145,28 @@ enum StitchGraphResolver {
         return monotonic
     }
 
+    private static func resolveMonotonic(
+        _ oriented: OrientedInput, ctx: Context, progress: StitchEngine.ProgressHandler
+    ) -> Result<ResolvedChain, StitchEngine.StitchError> {
+        let maxSkip = max(0, ctx.options.maxSkippedOutliers)
+        let trailingMaxSkip = maxSkip == 0 ? 0 : max(
+            maxSkip,
+            ctx.options.maxTrailingOutliers ?? (ctx.options.backfill != nil ? 12 : maxSkip)
+        )
+        let leadingMaxSkip = oriented.orderAdjustment == .reversed ? trailingMaxSkip : maxSkip
+        switch findInitialConnection(nodes: oriented.nodes, maxSkip: maxSkip, leadingMaxSkip: leadingMaxSkip, ctx: ctx) {
+        case .failure(let error):
+            return .failure(error)
+        case .success(let start):
+            return walkChain(
+                nodes: oriented.nodes, initial: start, maxSkip: maxSkip,
+                trailingMaxSkip: trailingMaxSkip, ctx: ctx,
+                orderAdjustment: oriented.orderAdjustment,
+                resolvedOrder: oriented.resolvedOrder, progress: progress
+            )
+        }
+    }
+
     private static func orientInputs(
         images: [CGImage],
         rawImages: [CGImage]?,
@@ -169,8 +174,7 @@ enum StitchGraphResolver {
         poolIndices: [Int]?,
         ctx: Context
     ) -> Result<OrientedInput, StitchEngine.StitchError> {
-        let identity = Array(0..<images.count)
-        var order = identity
+        var order = Array(images.indices)
         var adjustment: OrderAdjustment = .none
         var adjacentCache: [Int: OverlapResult] = [:]
         if ctx.options.autoDetectScrollDirection {
@@ -189,7 +193,7 @@ enum StitchGraphResolver {
                 )))
             }
             if analysis.direction == .bottomToTop {
-                order = Array(identity.reversed())
+                order.reverse()
                 adjustment = .reversed
             }
             adjacentCache = buildAdjacentCache(
@@ -200,8 +204,7 @@ enum StitchGraphResolver {
         let nodes = order.enumerated().map { resolvedIdx, origIdx in
             let img = images[origIdx]
             return Node(
-                rawImage: matchingRaws?[origIdx] ?? img,
-                image: img,
+                rawImage: matchingRaws?[origIdx] ?? img, image: img,
                 buffer: rawBuffers[origIdx],
                 poolIndex: poolIndices?[origIdx],
                 sourceIndex: resolvedIdx

@@ -30,34 +30,11 @@ final class ChatAvatarAndAutoRedactTests: XCTestCase {
         }
         ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
 
-        func drawAvatar(_ normRect: CGRect, circular: Bool, hue: (CGFloat, CGFloat, CGFloat), sharpSquare: Bool = false) {
-            let r = CGRect(
-                x: normRect.minX * CGFloat(width),
-                y: CGFloat(height) - normRect.maxY * CGFloat(height),
-                width: normRect.width * CGFloat(width),
-                height: normRect.height * CGFloat(height)
-            )
-            ctx.saveGState()
-            if sharpSquare {
-                ctx.addRect(r)
-            } else if circular {
-                ctx.addEllipse(in: r)
-            } else {
-                ctx.addPath(CGPath(roundedRect: r, cornerWidth: 8, cornerHeight: 8, transform: nil))
-            }
-            ctx.clip()
-            ctx.setFillColor(red: hue.0, green: hue.1, blue: hue.2, alpha: 1)
-            ctx.fill(r)
-            ctx.setFillColor(red: 1 - hue.0 * 0.4, green: 0.92, blue: 0.72, alpha: 1)
-            ctx.fill(CGRect(x: r.minX, y: r.midY, width: r.width, height: r.height * 0.5))
-            ctx.restoreGState()
-        }
-
         for (idx, rect) in leftAvatars.enumerated() {
-            drawAvatar(rect, circular: idx.isMultiple(of: 2), hue: (0.25, 0.58, 0.86), sharpSquare: sharpSquareAvatars)
+            drawAvatar(rect, in: ctx, circular: idx.isMultiple(of: 2), hue: (0.25, 0.58, 0.86), sharpSquare: sharpSquareAvatars)
         }
         for (idx, rect) in rightAvatars.enumerated() {
-            drawAvatar(rect, circular: idx.isMultiple(of: 2), hue: (0.85, 0.42, 0.30), sharpSquare: sharpSquareAvatars)
+            drawAvatar(rect, in: ctx, circular: idx.isMultiple(of: 2), hue: (0.85, 0.42, 0.30), sharpSquare: sharpSquareAvatars)
         }
         for bubble in interiorBubbles {
             let r = CGRect(
@@ -70,6 +47,33 @@ final class ChatAvatarAndAutoRedactTests: XCTestCase {
             ctx.fill(r)
         }
         return ctx.makeImage()!
+    }
+
+    private func drawAvatar(
+        _ normRect: CGRect, in ctx: CGContext, circular: Bool,
+        hue: (CGFloat, CGFloat, CGFloat), sharpSquare: Bool
+    ) {
+        let width = ctx.width, height = ctx.height
+        let r = CGRect(
+            x: normRect.minX * CGFloat(width),
+            y: CGFloat(height) - normRect.maxY * CGFloat(height),
+            width: normRect.width * CGFloat(width),
+            height: normRect.height * CGFloat(height)
+        )
+        ctx.saveGState()
+        if sharpSquare {
+            ctx.addRect(r)
+        } else if circular {
+            ctx.addEllipse(in: r)
+        } else {
+            ctx.addPath(CGPath(roundedRect: r, cornerWidth: 8, cornerHeight: 8, transform: nil))
+        }
+        ctx.clip()
+        ctx.setFillColor(red: hue.0, green: hue.1, blue: hue.2, alpha: 1)
+        ctx.fill(r)
+        ctx.setFillColor(red: 1 - hue.0 * 0.4, green: 0.92, blue: 0.72, alpha: 1)
+        ctx.fill(CGRect(x: r.minX, y: r.midY, width: r.width, height: r.height * 0.5))
+        ctx.restoreGState()
     }
 
     // MARK: - ChatAvatarDetector

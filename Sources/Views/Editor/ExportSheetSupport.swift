@@ -37,6 +37,10 @@ struct PDFExportDocument: FileDocument {
     }
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        makeFileWrapper()
+    }
+
+    func makeFileWrapper() -> FileWrapper {
         FileWrapper(regularFileWithContents: data)
     }
 }

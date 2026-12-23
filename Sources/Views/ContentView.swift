@@ -3,11 +3,9 @@ import Photos
 import PhotosUI
 import SwiftUI
 
-/// Unified Home screen (拼图 tab): content-first 2-column auto-discovered screenshot gallery
+/// Unified Home screen (拼图 tab): adaptive auto-discovered screenshot gallery
 /// with navigation-bar and contextual PhotosPicker triggers.
 struct ContentView: View {
-    @Binding var selectedTab: Int
-
     @State private var model = StitchViewModel(autoSuggestCrop: true)
     @State private var autoModel = AutoStitchViewModel()
     @State private var preparedAutoModel: StitchViewModel?
@@ -27,8 +25,6 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     private let gridColumns = [GridItem(.adaptive(minimum: 155, maximum: 220), spacing: 12)]
-
-    init(selectedTab: Binding<Int> = .constant(0)) { _selectedTab = selectedTab }
 
     var body: some View {
         NavigationStack {
@@ -64,7 +60,7 @@ struct ContentView: View {
             refreshPhotoStatusAndDiscoverIfAuthorized()
             if routeCoordinator.consumeIfMatching(.autoStitchLatest) { await handleAutoStitchShortcut() }
         }
-        .onChange(of: routeCoordinator.pendingRoute) { _, _ in
+        .onChange(of: routeCoordinator.pendingRequest) { _, _ in
             if routeCoordinator.consumeIfMatching(.autoStitchLatest) { Task { await handleAutoStitchShortcut() } }
         }
         .onChange(of: settings.hasCompletedOnboarding) { _, done in if done { refreshPhotoStatusAndDiscoverIfAuthorized() } }

@@ -81,60 +81,16 @@ extension StitchGraphResolver {
         resolvedOrder: [Int],
         backtrackSkippedCount: Int
     ) -> ResolvedChain {
-        let firstTop: Float
-        switch ctx.options.headerMode {
-        case .full:
-            firstTop = 0
-        case .navBarOnly:
-            firstTop = min(ctx.options.topCropFraction, FixedBarDetector.recordingStatusBandFloor)
-        case .none:
-            firstTop = ctx.options.topCropFraction
-        }
-        let lastBottom: Float = ctx.options.keepFooter ? 0 : ctx.options.bottomCropFraction
         let baseSegments = kept.map {
             ImageCompositor.Segment(image: $0.node.image, overlap: $0.overlap, sourceIndex: $0.node.sourceIndex)
         }
-        guard !kept.isEmpty else {
-            return ResolvedChain(
-                segments: baseSegments,
-                skippedIndices: skipped,
-                backfilledCount: backfilled,
-                preservedTopRows: 0,
-                preservedBottomRows: 0,
-                orderAdjustment: orderAdjustment,
-                resolvedOrder: resolvedOrder,
-                backtrackSkippedCount: backtrackSkippedCount,
-                baseSegments: baseSegments,
-                alignmentTopCrop: ctx.options.topCropFraction,
-                alignmentBottomCrop: ctx.options.bottomCropFraction,
-                canonicalWidth: ctx.canonicalSize.width
-            )
-        }
-        let recropped = applyEdgeRecrops(
-            baseSegments: baseSegments,
-            kept: kept,
-            firstTop: firstTop,
-            lastBottom: lastBottom,
-            ctx: ctx
-        )
-        let topRows = extraPreservedRows(
-            rawImage: kept[0].node.rawImage,
-            baseCrop: ctx.options.topCropFraction,
-            keptCrop: recropped.appliedFirstTop,
-            canonicalWidth: ctx.canonicalSize.width
-        )
-        let bottomRows = extraPreservedRows(
-            rawImage: kept[kept.count - 1].node.rawImage,
-            baseCrop: ctx.options.bottomCropFraction,
-            keptCrop: recropped.appliedLastBottom,
-            canonicalWidth: ctx.canonicalSize.width
-        )
+        let edges = resolvedEdges(baseSegments: baseSegments, kept: kept, ctx: ctx)
         return ResolvedChain(
-            segments: recropped.segments,
+            segments: edges.segments,
             skippedIndices: skipped,
             backfilledCount: backfilled,
-            preservedTopRows: topRows,
-            preservedBottomRows: bottomRows,
+            preservedTopRows: edges.topRows,
+            preservedBottomRows: edges.bottomRows,
             orderAdjustment: orderAdjustment,
             resolvedOrder: resolvedOrder,
             backtrackSkippedCount: backtrackSkippedCount,
@@ -145,6 +101,42 @@ extension StitchGraphResolver {
             alignmentBottomCrop: ctx.options.bottomCropFraction,
             canonicalWidth: ctx.canonicalSize.width
         )
+    }
+
+    private static func resolvedEdges(
+        baseSegments: [ImageCompositor.Segment], kept: [KeptNode], ctx: Context
+    ) -> (segments: [ImageCompositor.Segment], topRows: Int, bottomRows: Int) {
+        guard let first = kept.first, let last = kept.last else { return (baseSegments, 0, 0) }
+        let firstTop: Float
+        switch ctx.options.headerMode {
+        case .full:
+            firstTop = 0
+        case .navBarOnly:
+            firstTop = min(ctx.options.topCropFraction, FixedBarDetector.recordingStatusBandFloor)
+        case .none:
+            firstTop = ctx.options.topCropFraction
+        }
+        let lastBottom: Float = ctx.options.keepFooter ? 0 : ctx.options.bottomCropFraction
+        let recropped = applyEdgeRecrops(
+            baseSegments: baseSegments,
+            kept: kept,
+            firstTop: firstTop,
+            lastBottom: lastBottom,
+            ctx: ctx
+        )
+        let topRows = extraPreservedRows(
+            rawImage: first.node.rawImage,
+            baseCrop: ctx.options.topCropFraction,
+            keptCrop: recropped.appliedFirstTop,
+            canonicalWidth: ctx.canonicalSize.width
+        )
+        let bottomRows = extraPreservedRows(
+            rawImage: last.node.rawImage,
+            baseCrop: ctx.options.bottomCropFraction,
+            keptCrop: recropped.appliedLastBottom,
+            canonicalWidth: ctx.canonicalSize.width
+        )
+        return (recropped.segments, topRows, bottomRows)
     }
 
     private static func applyEdgeRecrops(
