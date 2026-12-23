@@ -1,120 +1,129 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import ReplayKit
 import CoreMedia
 import CoreVideo
 import Foundation
+import ImageIO
+import ReplayKit
 
 /// Broadcast Upload Extension entry point: dense keyframe selection and loopback streaming.
 ///
 /// Streams ~8%-stride keyframes (`FrameSelector.Config.denseBroadcast`) over loopback TCP into the
-/// host app's disk-backed `CaptureFrameStore`, and flushes static resting frames (such as the
-/// clean page head revealed right after Control Center closes on a ProMotion display).
+/// host app's disk-backed `CaptureFrameStore`, delegating tail flush and finish coordination to
+/// `BroadcastTailCoordinator`.
 class SampleHandler: RPBroadcastSampleHandler {
-
-    private struct PendingTail {
-        let data: Data
-        let signature: [Float]
-        let timestamp: TimeInterval
-    }
 
     private static let denseConfig = FrameSelector.Config.denseBroadcast
     private let bridge = FrameBridgeClient()
     private let selector = FrameSelector.Engine(config: denseConfig)
     private let stateLock = NSLock()
-    private var lastTimestamp: TimeInterval?
-    private var pendingTail: PendingTail?
-    private var lastTailSnapshotTime: TimeInterval = -.infinity
+    private var coordinator = BroadcastTailCoordinator()
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
+        stateLock.lock()
+        coordinator.reset()
+        selector.reset()
+        stateLock.unlock()
+
         bridge.connect()
         bridge.sendControl("started")
     }
 
-    override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
+    override func processSampleBuffer(
+        _ sampleBuffer: CMSampleBuffer,
+        with sampleBufferType: RPSampleBufferType
+    ) {
         guard sampleBufferType == .video else { return }
         autoreleasepool {
-            guard bridge.canAcceptFrame,
+            let slots = bridge.availableSlots
+            guard slots > 0,
                   let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
 
+            let orientation = sampleOrientation(of: sampleBuffer)
             CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
             defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
 
-            guard let signature = FrameEncoder.signature(from: pixelBuffer) else { return }
+            guard let signature = FrameEncoder.signature(from: pixelBuffer, orientation: orientation) else {
+                return
+            }
+            let rawSeconds = presentationSeconds(of: sampleBuffer)
 
-            var tailToFlush: PendingTail?
             stateLock.lock()
-            let timestamp = monotonicSeconds(of: sampleBuffer)
-            if let tail = pendingTail, shouldFlushTail(tail, currentSignature: signature, at: timestamp) {
-                tailToFlush = tail
-                pendingTail = nil
-                selector.recordForcedKeep(signature: tail.signature, at: tail.timestamp)
-            }
-            let decision = selector.consider(signature, at: timestamp)
-            if decision.isKeep {
-                pendingTail = nil
-                lastTailSnapshotTime = timestamp
-            }
-            let shouldSnapshotTail = (decision == .skipThrottled || decision == .skipMinorChange)
-                && (timestamp - lastTailSnapshotTime >= 0.06)
+            let plan = coordinator.evaluateFrame(
+                signature: signature,
+                rawSeconds: rawSeconds,
+                availableSlots: slots,
+                selector: selector,
+                selectorConfig: Self.denseConfig
+            )
             stateLock.unlock()
 
-            if let tailToFlush {
-                _ = bridge.sendFrame(tailToFlush.data)
-            }
-
-            if decision.isKeep {
-                if let encoded = FrameEncoder.encodedFrame(from: pixelBuffer) {
-                    _ = bridge.sendFrame(encoded)
-                }
-            } else if shouldSnapshotTail, let encoded = FrameEncoder.encodedFrame(from: pixelBuffer) {
-                stateLock.lock()
-                pendingTail = PendingTail(data: encoded, signature: signature, timestamp: timestamp)
-                lastTailSnapshotTime = timestamp
-                stateLock.unlock()
-            }
+            guard let plan else { return }
+            execute(plan, pixelBuffer: pixelBuffer, orientation: orientation, signature: signature)
         }
-    }
-
-    /// Flushes `pendingTail` either when ProMotion paused frame delivery for `>= 0.22s` (e.g.
-    /// resting on the static page head right after Control Center closed) or when the screen
-    /// stabilized onto `pendingTail` for `>= 0.10s`.
-    private func shouldFlushTail(
-        _ tail: PendingTail, currentSignature: [Float], at timestamp: TimeInterval
-    ) -> Bool {
-        let elapsed = timestamp - tail.timestamp
-        if elapsed >= 0.22 { return true }
-        return elapsed >= 0.10
-            && FrameSelector.meanAbsDiff(currentSignature, tail.signature) < Self.denseConfig.duplicateThreshold
     }
 
     override func broadcastFinished() {
         stateLock.lock()
-        let finalTail = pendingTail
-        pendingTail = nil
-        if let finalTail {
-            selector.recordForcedKeep(signature: finalTail.signature, at: finalTail.timestamp)
-        }
-        let count = selector.keptCount
+        let result = coordinator.finish(selector: selector)
         stateLock.unlock()
 
-        if let finalTail {
-            _ = bridge.sendFrame(finalTail.data)
+        var count = result.keptCount
+        if let finalTail = result.finalTail, !bridge.sendFrame(finalTail.data) {
+            count = max(0, count - 1)
         }
         bridge.finish(keptCount: count)
     }
 
-    private func monotonicSeconds(of sampleBuffer: CMSampleBuffer) -> TimeInterval {
-        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-        if pts.isNumeric {
-            let seconds = CMTimeGetSeconds(pts)
-            if seconds.isFinite {
-                let clamped = lastTimestamp.map { max(seconds, $0) } ?? seconds
-                lastTimestamp = clamped
-                return clamped
-            }
+    private func execute(
+        _ plan: BroadcastTailCoordinator.FramePlan,
+        pixelBuffer: CVPixelBuffer,
+        orientation: CGImagePropertyOrientation,
+        signature: [Float]
+    ) {
+        if let tail = plan.tailToFlush {
+            let tailSent = bridge.sendFrame(tail.data)
+            stateLock.lock()
+            let canProceed = coordinator.completeTailFlush(tail, sent: tailSent, selector: selector)
+            stateLock.unlock()
+            guard canProceed else { return }
         }
-        let next = (lastTimestamp ?? 0) + (1.0 / 60.0)
-        lastTimestamp = next
-        return next
+
+        if plan.shouldEncodeCurrent {
+            guard let encoded = FrameEncoder.encodedFrame(from: pixelBuffer, orientation: orientation) else {
+                return
+            }
+            stateLock.lock()
+            let active = !coordinator.isFinished
+            stateLock.unlock()
+            guard active, bridge.sendFrame(encoded) else { return }
+            stateLock.lock()
+            coordinator.commitCurrentKeep(signature: signature, at: plan.timestamp, selector: selector)
+            stateLock.unlock()
+        } else if plan.shouldSnapshotTail {
+            guard let encoded = FrameEncoder.encodedFrame(from: pixelBuffer, orientation: orientation) else {
+                return
+            }
+            stateLock.lock()
+            coordinator.storePendingTail(data: encoded, signature: signature, at: plan.timestamp)
+            stateLock.unlock()
+        }
+    }
+
+    private func sampleOrientation(of sampleBuffer: CMSampleBuffer) -> CGImagePropertyOrientation {
+        guard let raw = CMGetAttachment(
+            sampleBuffer,
+            key: RPVideoSampleOrientationKey as CFString,
+            attachmentModeOut: nil
+        ) as? NSNumber else {
+            return .up
+        }
+        return FrameEncoder.orientation(from: UInt32(exactly: raw.int64Value))
+    }
+
+    private func presentationSeconds(of sampleBuffer: CMSampleBuffer) -> TimeInterval? {
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        guard pts.isNumeric else { return nil }
+        let seconds = CMTimeGetSeconds(pts)
+        return seconds.isFinite ? seconds : nil
     }
 }

@@ -6,6 +6,7 @@ import Foundation
 enum MatchStatus: Equatable {
     case matched
     case duplicate
+    /// Retained for compatibility with exhaustive callers; not emitted by `OverlapDetector`.
     case noOverlap
     case ambiguous
     case insufficientEvidence
@@ -29,6 +30,17 @@ struct OverlapResult: Equatable {
 
 /// Conservative vertical-overlap matcher. Uncertain evidence is never represented by overlap zero.
 enum OverlapDetector {
+    private static let tallImageThreshold = 450
+    private static let tallMinOverlapDivisor = 25
+    private static let coarseLengthDamping = 24
+    private static let competitorSeparationFraction: Float = 0.01
+    private static let varianceEpsilon: Float = 1e-6
+    private static let coarseRefineRadius = 3
+    private static let maxPeakLimit = 8
+    private static let minPeakSeparation = 12
+    private static let peakSeparationDivisor = 32
+    private static let minWideSeparation = 16
+
     struct Config {
         var minOverlap: Int = 16
         var maxOverlapFraction: Float = 0.985
@@ -57,7 +69,9 @@ enum OverlapDetector {
               a.height == b.height else { return invalid("Malformed or unequal feature buffers") }
         guard isValidConfig(config) else { return invalid("Invalid detector configuration") }
 
-        let fullScore = nccScore(aTail: a, bHead: b, overlap: a.height)
+        var scratchX: [Float] = []
+        var scratchY: [Float] = []
+        let fullScore = nccScore(aTail: a, bHead: b, overlap: a.height, scratchX: &scratchX, scratchY: &scratchY)
         if fullScore >= config.duplicateThreshold {
             return duplicateResult(height: a.height, score: fullScore)
         }
@@ -68,16 +82,22 @@ enum OverlapDetector {
         )
         // On tall full-resolution screenshots, avoid 16-row (< 1% height) coincidences by scaling
         // the floor to ~4% of height while keeping `config.minOverlap` exact on compact test images.
-        let scaledFloor = a.height >= 450 ? max(config.minOverlap, a.height / 25) : config.minOverlap
+        let scaledFloor = a.height >= tallImageThreshold
+            ? max(config.minOverlap, a.height / tallMinOverlapDivisor)
+            : config.minOverlap
         let effectiveMin = min(scaledFloor, maxOverlap)
         guard maxOverlap >= config.minOverlap, effectiveMin >= config.minOverlap else {
             return evidence("Too few rows for the configured overlap search")
         }
         let coarse = coarseCandidates(
             aMeans: a.rowMeans, bMeans: b.rowMeans,
-            minOverlap: effectiveMin, maxOverlap: maxOverlap, keep: config.candidateCount
+            minOverlap: effectiveMin, maxOverlap: maxOverlap, keep: config.candidateCount,
+            scratchX: &scratchX, scratchY: &scratchY
         )
-        let ranked = buildRankedCandidates(coarse: coarse, maxOverlap: maxOverlap, top: a, bottom: b, config: config)
+        let ranked = buildRankedCandidates(
+            coarse: coarse, maxOverlap: maxOverlap, top: a, bottom: b,
+            config: config, scratchX: &scratchX, scratchY: &scratchY
+        )
         return classify(ranked: ranked, fullScore: fullScore, fullHeight: a.height, config: config)
     }
 
@@ -100,14 +120,20 @@ enum OverlapDetector {
 
     /// Scores primary candidates and merges high-confidence micro-scroll peaks in `(maxOverlap, height)`.
     private static func buildRankedCandidates(
-        coarse: [Int], maxOverlap: Int, top a: PixelBuffer, bottom b: PixelBuffer, config: Config
+        coarse: [Int], maxOverlap: Int, top a: PixelBuffer, bottom b: PixelBuffer,
+        config: Config, scratchX: inout [Float], scratchY: inout [Float]
     ) -> [OverlapCandidate] {
         var seen = Set(coarse)
-        var combined = coarse.map { OverlapCandidate(overlap: $0, score: nccScore(aTail: a, bHead: b, overlap: $0)) }
+        var combined: [OverlapCandidate] = []
+        combined.reserveCapacity(coarse.count)
+        for h in coarse {
+            let score = nccScore(aTail: a, bHead: b, overlap: h, scratchX: &scratchX, scratchY: &scratchY)
+            combined.append(OverlapCandidate(overlap: h, score: score))
+        }
         let ceilingFloor = max(config.acceptThreshold, config.highOverlapAcceptThreshold)
         if maxOverlap + 1 < a.height {
             for h in (maxOverlap + 1)..<a.height where seen.insert(h).inserted {
-                let score = nccScore(aTail: a, bHead: b, overlap: h)
+                let score = nccScore(aTail: a, bHead: b, overlap: h, scratchX: &scratchX, scratchY: &scratchY)
                 if score >= ceilingFloor {
                     combined.append(OverlapCandidate(overlap: h, score: score))
                 }
@@ -122,16 +148,28 @@ enum OverlapDetector {
     ) -> OverlapResult {
         let nearDupFloor = max(config.acceptThreshold, config.nearDuplicateThreshold)
         if fullScore >= nearDupFloor {
-            let fullSep = max(config.minCompetitorSeparation, Int((Float(fullHeight) * 0.01).rounded(.up)))
-            let distinct = ranked.first { abs(fullHeight - $0.overlap) > fullSep }
-            if distinct == nil || fullScore - distinct!.score >= config.minimumScoreMargin {
-                return duplicateResult(height: fullHeight, score: fullScore)
+            let hasBetterPeak = ranked.first.map {
+                $0.score.isFinite && $0.score > fullScore + config.minimumScoreMargin
+            } ?? false
+            if !hasBetterPeak {
+                let fullSep = max(
+                    config.minCompetitorSeparation,
+                    Int((Float(fullHeight) * competitorSeparationFraction).rounded(.up))
+                )
+                let distinct = ranked.first { abs(fullHeight - $0.overlap) > fullSep }
+                let beatsDistinct = distinct.map { fullScore - $0.score >= config.minimumScoreMargin } ?? true
+                if beatsDistinct {
+                    return duplicateResult(height: fullHeight, score: fullScore)
+                }
             }
         }
         guard let best = ranked.first, best.score.isFinite, best.score > -1 else {
             return evidence("NCC variance was insufficient")
         }
-        let separation = max(config.minCompetitorSeparation, Int((Float(best.overlap) * 0.01).rounded(.up)))
+        let separation = max(
+            config.minCompetitorSeparation,
+            Int((Float(best.overlap) * competitorSeparationFraction).rounded(.up))
+        )
         let competitor = ranked.dropFirst().first { abs($0.overlap - best.overlap) > separation }
         let margin = competitor.map { best.score - $0.score }
         guard best.score >= config.acceptThreshold else {
@@ -157,40 +195,63 @@ enum OverlapDetector {
     static func coarseCandidates(
         aMeans: [Float], bMeans: [Float], minOverlap: Int, maxOverlap: Int, keep: Int
     ) -> [Int] {
+        var scratchX: [Float] = []
+        var scratchY: [Float] = []
+        return coarseCandidates(
+            aMeans: aMeans, bMeans: bMeans,
+            minOverlap: minOverlap, maxOverlap: maxOverlap, keep: keep,
+            scratchX: &scratchX, scratchY: &scratchY
+        )
+    }
+
+    private static func coarseCandidates(
+        aMeans: [Float], bMeans: [Float], minOverlap: Int, maxOverlap: Int, keep: Int,
+        scratchX: inout [Float], scratchY: inout [Float]
+    ) -> [Int] {
         guard minOverlap > 0, maxOverlap >= minOverlap, keep > 0,
               aMeans.count >= maxOverlap, bMeans.count >= maxOverlap else { return [] }
         var scored: [(overlap: Int, rankScore: Float)] = []
         scored.reserveCapacity(maxOverlap - minOverlap + 1)
-        for h in minOverlap...maxOverlap {
-            let raw = normalizedCorrelation(
-                Array(aMeans[(aMeans.count - h)..<aMeans.count]),
-                Array(bMeans[0..<h])
-            )
-            let weight = raw > 0 ? Float(h) / Float(h + 24) : 1
-            scored.append((h, raw * weight))
+        let aCount = aMeans.count
+        aMeans.withUnsafeBufferPointer { aBuf in
+            bMeans.withUnsafeBufferPointer { bBuf in
+                guard let aBase = aBuf.baseAddress, let bBase = bBuf.baseAddress else { return }
+                for h in minOverlap...maxOverlap {
+                    let raw = normalizedCorrelation(
+                        aBase + (aCount - h), bBase, count: h,
+                        scratchX: &scratchX, scratchY: &scratchY
+                    )
+                    let weight = raw > 0 ? Float(h) / Float(h + coarseLengthDamping) : 1
+                    scored.append((h, raw * weight))
+                }
+            }
         }
         scored.sort { $0.rankScore == $1.rankScore ? $0.overlap < $1.overlap : $0.rankScore > $1.rankScore }
+        return selectCoarsePeaks(from: scored, minOverlap: minOverlap, maxOverlap: maxOverlap, keep: keep)
+    }
 
-        let peakLimit = max(2, min(keep, 8))
-        let peakSeparation = max(12, (maxOverlap - minOverlap) / 32)
+    private static func selectCoarsePeaks(
+        from scored: [(overlap: Int, rankScore: Float)], minOverlap: Int, maxOverlap: Int, keep: Int
+    ) -> [Int] {
+        let peakLimit = max(2, min(keep, maxPeakLimit))
+        let peakSeparation = max(minPeakSeparation, (maxOverlap - minOverlap) / peakSeparationDivisor)
         var peakCenters: [Int] = []
         for cand in scored where peakCenters.count < peakLimit {
             if peakCenters.allSatisfy({ abs($0 - cand.overlap) > peakSeparation }) {
                 peakCenters.append(cand.overlap)
             }
         }
-
         var chosen: [Int] = []
         var seen = Set<Int>()
-        let refineRadius = 3
         for center in peakCenters {
-            for h in (center - refineRadius)...(center + refineRadius)
+            for h in (center - coarseRefineRadius)...(center + coarseRefineRadius)
             where h >= minOverlap && h <= maxOverlap && seen.insert(h).inserted {
                 chosen.append(h)
             }
         }
-        let wideSeparation = max(16, (maxOverlap - minOverlap) / max(keep, 1))
-        for cand in scored where chosen.count < peakLimit * (refineRadius * 2 + 1) + keep {
+        let wideSeparation = max(minWideSeparation, (maxOverlap - minOverlap) / max(keep, 1))
+        let maxChosen = peakLimit * (coarseRefineRadius * 2 + 1) + keep
+        for cand in scored where chosen.count < maxChosen {
             if peakCenters.allSatisfy({ abs($0 - cand.overlap) > wideSeparation }),
                seen.insert(cand.overlap).inserted {
                 chosen.append(cand.overlap)
@@ -201,27 +262,80 @@ enum OverlapDetector {
     }
 
     static func nccScore(aTail a: PixelBuffer, bHead b: PixelBuffer, overlap: Int) -> Float {
+        var scratchX: [Float] = []
+        var scratchY: [Float] = []
+        return nccScore(aTail: a, bHead: b, overlap: overlap, scratchX: &scratchX, scratchY: &scratchY)
+    }
+
+    static func nccScore(
+        aTail a: PixelBuffer, bHead b: PixelBuffer, overlap: Int,
+        scratchX: inout [Float], scratchY: inout [Float]
+    ) -> Float {
         guard a.isStructurallyValid, b.isStructurallyValid, a.width == b.width,
               overlap > 0, overlap <= a.height, overlap <= b.height,
               a.width <= Int.max / overlap else { return -1 }
         let count = overlap * a.width
         let aStart = (a.height - overlap) * a.width
-        return normalizedCorrelation(Array(a.rows[aStart..<(aStart + count)]), Array(b.rows[0..<count]))
+        return a.rows.withUnsafeBufferPointer { aBuf in
+            b.rows.withUnsafeBufferPointer { bBuf in
+                guard let aBase = aBuf.baseAddress, let bBase = bBuf.baseAddress else { return -1 }
+                return normalizedCorrelation(
+                    aBase + aStart, bBase, count: count,
+                    scratchX: &scratchX, scratchY: &scratchY
+                )
+            }
+        }
     }
 
     static func normalizedCorrelation(_ x: [Float], _ y: [Float]) -> Float {
         guard !x.isEmpty, x.count == y.count else { return -1 }
-        let n = vDSP_Length(x.count)
-        var meanX: Float = 0, meanY: Float = 0
-        vDSP_meanv(x, 1, &meanX, n); vDSP_meanv(y, 1, &meanY, n)
-        var cx = [Float](repeating: 0, count: x.count), cy = [Float](repeating: 0, count: y.count)
-        var nx = -meanX, ny = -meanY
-        vDSP_vsadd(x, 1, &nx, &cx, 1, n); vDSP_vsadd(y, 1, &ny, &cy, 1, n)
-        var dot: Float = 0, normX: Float = 0, normY: Float = 0
-        vDSP_dotpr(cx, 1, cy, 1, &dot, n); vDSP_svesq(cx, 1, &normX, n); vDSP_svesq(cy, 1, &normY, n)
-        let denominator = (normX * normY).squareRoot()
-        guard denominator > 1e-6 else { return -1 }
-        return dot / denominator
+        var scratchX = [Float](repeating: 0, count: x.count)
+        var scratchY = [Float](repeating: 0, count: x.count)
+        return x.withUnsafeBufferPointer { xBuf in
+            y.withUnsafeBufferPointer { yBuf in
+                guard let xBase = xBuf.baseAddress, let yBase = yBuf.baseAddress else { return -1 }
+                return normalizedCorrelation(
+                    xBase, yBase, count: x.count,
+                    scratchX: &scratchX, scratchY: &scratchY
+                )
+            }
+        }
+    }
+
+    static func normalizedCorrelation(
+        _ x: UnsafePointer<Float>, _ y: UnsafePointer<Float>, count: Int,
+        scratchX: inout [Float], scratchY: inout [Float]
+    ) -> Float {
+        guard count > 0 else { return -1 }
+        if scratchX.count < count { scratchX = [Float](repeating: 0, count: count) }
+        if scratchY.count < count { scratchY = [Float](repeating: 0, count: count) }
+        let n = vDSP_Length(count)
+        var meanX: Float = 0
+        var meanY: Float = 0
+        vDSP_meanv(x, 1, &meanX, n)
+        vDSP_meanv(y, 1, &meanY, n)
+        var nx = -meanX
+        var ny = -meanY
+        var dot: Float = 0
+        var normX: Float = 0
+        var normY: Float = 0
+        scratchX.withUnsafeMutableBufferPointer { cxBuf in
+            scratchY.withUnsafeMutableBufferPointer { cyBuf in
+                guard let cx = cxBuf.baseAddress, let cy = cyBuf.baseAddress else { return }
+                vDSP_vsadd(x, 1, &nx, cx, 1, n)
+                vDSP_vsadd(y, 1, &ny, cy, 1, n)
+                vDSP_dotpr(cx, 1, cy, 1, &dot, n)
+                vDSP_svesq(cx, 1, &normX, n)
+                vDSP_svesq(cy, 1, &normY, n)
+            }
+        }
+        guard normX.isFinite, normY.isFinite, dot.isFinite,
+              normX > varianceEpsilon, normY > varianceEpsilon else { return -1 }
+        let denominator = normX.squareRoot() * normY.squareRoot()
+        guard denominator.isFinite, denominator > varianceEpsilon else { return -1 }
+        let score = dot / denominator
+        guard score.isFinite else { return -1 }
+        return max(-1, min(1, score))
     }
 
     private static func invalid(_ message: String) -> OverlapResult {

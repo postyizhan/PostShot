@@ -29,7 +29,8 @@ final class IndexedSlotBuffer<T>: @unchecked Sendable {
         guard items.count >= parallelThreshold else { return items.map(transform) }
         let buffer = IndexedSlotBuffer<Output>(count: items.count)
         DispatchQueue.concurrentPerform(iterations: items.count) { idx in
-            buffer.set(transform(items[idx]), at: idx)
+            let value = autoreleasepool { transform(items[idx]) }
+            buffer.set(value, at: idx)
         }
         return buffer.snapshot().compactMap { $0 }
     }
@@ -111,27 +112,9 @@ enum FixedBarDetector {
     /// Downsamples `image` horizontally to `sampleWidth` raw grayscale luminance samples (0...1)
     /// at full vertical resolution for fixed-bar comparison.
     static func luminanceBuffer(from image: CGImage, sampleWidth: Int = PixelBuffer.sampleWidth) -> PixelBuffer? {
-        let height = image.height
-        guard height > 0, sampleWidth > 0, sampleWidth <= Int.max / height else { return nil }
-        let colorSpace = CGColorSpaceCreateDeviceGray()
-        var pixels = [UInt8](repeating: 0, count: sampleWidth * height)
-        let ok: Bool = pixels.withUnsafeMutableBytes { ptr in
-            guard let ctx = CGContext(
-                data: ptr.baseAddress,
-                width: sampleWidth,
-                height: height,
-                bitsPerComponent: 8,
-                bytesPerRow: sampleWidth,
-                space: colorSpace,
-                bitmapInfo: CGImageAlphaInfo.none.rawValue
-            ) else { return false }
-            ctx.interpolationQuality = .medium
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: sampleWidth, height: height))
-            return true
-        }
-        guard ok else { return nil }
+        guard let pixels = PixelBuffer.renderGrayscaleBytes(image, sampleWidth: sampleWidth) else { return nil }
         let rows = pixels.map { Float($0) / 255.0 }
-        return PixelBuffer(rows: rows, height: height, width: sampleWidth)
+        return PixelBuffer(rows: rows, height: image.height, width: sampleWidth)
     }
 
     /// Fixed-band row counts (top, bottom) across the frame sequence.

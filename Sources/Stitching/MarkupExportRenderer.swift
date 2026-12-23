@@ -13,10 +13,8 @@ enum MarkupExportRenderer {
 
         var errorDescription: String? {
             switch self {
-            case .canvasTooLarge:
-                return "导出图像尺寸过大，超出渲染内存上限。"
-            case .contextCreationFailed:
-                return "无法创建图像渲染上下文，请重试。"
+            case .canvasTooLarge: return "导出图像尺寸过大，超出渲染内存上限。"
+            case .contextCreationFailed: return "无法创建图像渲染上下文，请重试。"
             }
         }
     }
@@ -25,10 +23,7 @@ enum MarkupExportRenderer {
 
     /// Returns `true` when any annotation or beautify option would alter the base image.
     static func needsRendering(for markup: EditorMarkupState) -> Bool {
-        markup.hasActiveAnnotations
-            || markup.beautifyCornerRadius > 0
-            || markup.beautifyShadow
-            || markup.beautifyFrame
+        markup.hasActiveAnnotations || markup.beautifyCornerRadius > 0 || markup.beautifyShadow || markup.beautifyFrame
     }
 
     /// Resolves the padded backdrop color behind shadowed cards, adapting to dark screenshots when `.auto`.
@@ -40,9 +35,7 @@ enum MarkupExportRenderer {
         case .light: return .white
         case .dark: return UIColor(white: 0.11, alpha: 1)
         case .auto:
-            return cornerAverageLuminance(for: baseImage) < 0.22
-                ? UIColor(white: 0.11, alpha: 1)
-                : .white
+            return cornerAverageLuminance(for: baseImage) < 0.22 ? UIColor(white: 0.11, alpha: 1) : .white
         }
     }
 
@@ -66,19 +59,21 @@ enum MarkupExportRenderer {
             ? resolvedShadowBackground(for: baseImage, preference: markup.beautifyBackground)
             : .white
         let isDarkBg = markup.beautifyShadow && isDarkColor(shadowBg)
-        ctx.translateBy(x: 0, y: CGFloat(canvasH)); ctx.scaleBy(x: 1, y: -1)
+        ctx.translateBy(x: 0, y: CGFloat(canvasH))
+        ctx.scaleBy(x: 1, y: -1)
         UIGraphicsPushContext(ctx)
         defer { UIGraphicsPopContext() }
 
         let imageRect = CGRect(x: CGFloat(pad), y: CGFloat(pad), width: CGFloat(baseW), height: CGFloat(baseH))
         let radius = EditorMarkupState.scaledCornerRadius(markup.beautifyCornerRadius, for: imageRect.size)
         let roundedPath = UIBezierPath(roundedRect: imageRect, cornerRadius: radius).cgPath
-        let redactLayers = makeRedactLayers(from: baseImage, markup: markup)
 
         drawShadowIfNeeded(markup, roundedPath: roundedPath, scale: scale, backgroundColor: shadowBg, isDarkBackground: isDarkBg, in: ctx)
-        ctx.saveGState(); ctx.addPath(roundedPath); ctx.clip()
+        ctx.saveGState()
+        ctx.addPath(roundedPath)
+        ctx.clip()
         UIImage(cgImage: baseImage).draw(in: imageRect)
-        drawRedactions(markup, layers: redactLayers, in: imageRect, scale: scale, ctx: ctx)
+        drawRedactions(markup, baseImage: baseImage, in: imageRect, scale: scale, ctx: ctx)
         for stroke in markup.strokes where stroke.redactStyle == nil {
             drawStroke(stroke, in: imageRect, scale: scale, ctx: ctx)
         }
@@ -141,12 +136,8 @@ private extension MarkupExportRenderer {
     static func makeContext(width: Int, height: Int) -> CGContext? {
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         return CGContext(
-            data: nil,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: width * 4,
-            space: colorSpace,
+            data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: colorSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )
     }
@@ -170,8 +161,10 @@ private extension MarkupExportRenderer {
         ctx.addPath(roundedPath)
         ctx.fillPath()
         ctx.restoreGState()
-        ctx.saveGState(); ctx.setBlendMode(.clear)
-        ctx.addPath(roundedPath); ctx.fillPath()
+        ctx.saveGState()
+        ctx.setBlendMode(.clear)
+        ctx.addPath(roundedPath)
+        ctx.fillPath()
         ctx.restoreGState()
     }
 
@@ -199,26 +192,9 @@ private extension MarkupExportRenderer {
 
 private extension MarkupExportRenderer {
 
-    struct RedactLayers {
-        let mosaicImage: UIImage?
-        let blurImage: UIImage?
-    }
-
-    static func makeRedactLayers(from baseImage: CGImage, markup: EditorMarkupState) -> RedactLayers {
-        let hasEnabledAuto = markup.autoRedactRegions.contains(where: \.isEnabled)
-        let needsMosaic = (hasEnabledAuto && markup.autoRedactStyle == .mosaic)
-            || markup.strokes.contains { $0.redactStyle == .mosaic }
-        let needsBlur = (hasEnabledAuto && markup.autoRedactStyle == .blur)
-            || markup.strokes.contains { $0.redactStyle == .blur }
-        return RedactLayers(
-            mosaicImage: needsMosaic ? RedactImageProcessor.makePixelatedImage(from: baseImage).map(UIImage.init(cgImage:)) : nil,
-            blurImage: needsBlur ? RedactImageProcessor.makeBlurredImage(from: baseImage).map(UIImage.init(cgImage:)) : nil
-        )
-    }
-
     static func drawRedactions(
         _ markup: EditorMarkupState,
-        layers: RedactLayers,
+        baseImage: CGImage,
         in imageRect: CGRect,
         scale: CGFloat,
         ctx: CGContext
@@ -233,7 +209,7 @@ private extension MarkupExportRenderer {
             )
             let corner = min(3 * scale, min(rect.width, rect.height) * 0.12)
             let path = UIBezierPath(roundedRect: rect, cornerRadius: corner).cgPath
-            drawRedactedPath(path, style: markup.autoRedactStyle, layers: layers, in: imageRect, ctx: ctx)
+            drawRedactedPath(path, bounds: rect, style: markup.autoRedactStyle, baseImage: baseImage, in: imageRect, ctx: ctx)
         }
         for stroke in markup.strokes {
             guard let redactStyle = stroke.redactStyle, !stroke.points.isEmpty else { continue }
@@ -242,30 +218,36 @@ private extension MarkupExportRenderer {
             }
             let lineWidth = max(1.5, stroke.lineWidthFraction * max(1, imageRect.width))
             let path = RedactImageProcessor.strokePath(for: pts, lineWidth: lineWidth)
-            drawRedactedPath(path, style: redactStyle, layers: layers, in: imageRect, ctx: ctx)
+            let paddedBounds = path.boundingBoxOfPath.insetBy(dx: -ceil(lineWidth), dy: -ceil(lineWidth))
+            drawRedactedPath(path, bounds: paddedBounds, style: redactStyle, baseImage: baseImage, in: imageRect, ctx: ctx)
         }
     }
 
     static func drawRedactedPath(
         _ path: CGPath,
+        bounds: CGRect,
         style: ManualRedactStyle,
-        layers: RedactLayers,
+        baseImage: CGImage,
         in imageRect: CGRect,
         ctx: CGContext
     ) {
+        let imageBounds = CGRect(x: 0, y: 0, width: baseImage.width, height: baseImage.height)
+        let localRect = bounds.offsetBy(dx: -imageRect.minX, dy: -imageRect.minY).intersection(imageBounds).integral
+        let fallbackRect = bounds.intersection(imageRect)
         ctx.saveGState()
         ctx.addPath(path)
         ctx.clip()
+        let patch: (image: CGImage, rect: CGRect)?
         switch style {
-        case .mosaic:
-            if let mosaicImage = layers.mosaicImage { mosaicImage.draw(in: imageRect) }
-            else { UIColor(white: 0.10, alpha: 1).setFill(); ctx.fill(imageRect) }
-        case .blur:
-            if let blurImage = layers.blurImage { blurImage.draw(in: imageRect) }
-            else { UIColor(white: 0.10, alpha: 1).setFill(); ctx.fill(imageRect) }
-        case .solid:
+        case .mosaic: patch = RedactImageProcessor.makePixelatedPatch(from: baseImage, rect: localRect)
+        case .blur: patch = RedactImageProcessor.makeBlurredPatch(from: baseImage, rect: localRect)
+        case .solid: patch = nil
+        }
+        if let patch {
+            UIImage(cgImage: patch.image).draw(in: patch.rect.offsetBy(dx: imageRect.minX, dy: imageRect.minY))
+        } else {
             UIColor(white: 0.10, alpha: 1).setFill()
-            ctx.fill(imageRect)
+            ctx.fill(fallbackRect)
         }
         ctx.restoreGState()
     }

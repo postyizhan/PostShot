@@ -159,15 +159,9 @@ extension FixedBarDetector {
         guard n > 0 else { return 0 }
         let aBase = aRow.startIndex, bBase = bRow.startIndex
         let trim = trimmedColumnCount(total: n, enabled: trimColumns, config: config)
-        guard trim > 0 else {
-            var sum: Float = 0
-            for i in 0..<n { sum += abs(aRow[aBase + i] - bRow[bBase + i]) }
-            return sum / Float(n)
-        }
-        var diffs = (0..<n).map { abs(aRow[aBase + $0] - bRow[bBase + $0]) }
-        diffs.sort()
-        let keep = n - trim
-        return diffs.prefix(keep).reduce(0, +) / Float(keep)
+        return trimmedStats(count: n, trim: trim) { i in
+            abs(aRow[aBase + i] - bRow[bBase + i])
+        }.mean
     }
 
     /// Mean and max difference of horizontal adjacent-column deltas `|(a[x+1]-a[x]) - (b[x+1]-b[x])|`.
@@ -180,17 +174,56 @@ extension FixedBarDetector {
         let pairs = min(aRow.count, bRow.count) - 1
         guard pairs > 0 else { return (0, 0) }
         let aBase = aRow.startIndex, bBase = bRow.startIndex
-        var diffs = [Float](repeating: 0, count: pairs)
-        for i in 0..<pairs {
+        let trim = trimmedColumnCount(total: pairs, enabled: trimColumns, config: config)
+        return trimmedStats(count: pairs, trim: trim) { i in
             let da = aRow[aBase + i + 1] - aRow[aBase + i]
             let db = bRow[bBase + i + 1] - bRow[bBase + i]
-            diffs[i] = abs(da - db)
+            return abs(da - db)
         }
-        let trim = trimmedColumnCount(total: pairs, enabled: trimColumns, config: config)
-        if trim > 0 { diffs.sort() }
-        let slice = diffs.prefix(pairs - trim)
-        guard let peak = slice.max() else { return (0, 0) }
-        return (slice.reduce(0, +) / Float(slice.count), peak)
+    }
+
+    /// Computes mean and max over the lowest `count - trim` non-negative values without allocating
+    /// or sorting the full row buffer.
+    private static func trimmedStats(
+        count: Int, trim: Int, valueAt: (Int) -> Float
+    ) -> (mean: Float, max: Float) {
+        guard count > 0 else { return (0, 0) }
+        guard trim > 0, trim < count else {
+            var sum: Float = 0
+            var peak: Float = 0
+            for i in 0..<count {
+                let d = valueAt(i)
+                sum += d
+                if d > peak { peak = d }
+            }
+            return (sum / Float(count), peak)
+        }
+        let k = trim + 1
+        var totalSum: Float = 0
+        let (topSum, minTop) = withUnsafeTemporaryAllocation(of: Float.self, capacity: k) { top -> (Float, Float) in
+            for j in 0..<k { top[j] = -1 }
+            var minIdx = 0
+            var minVal: Float = -1
+            for i in 0..<count {
+                let d = valueAt(i)
+                totalSum += d
+                if d > minVal {
+                    top[minIdx] = d
+                    minIdx = 0
+                    minVal = top[0]
+                    for j in 1..<k where top[j] < minVal {
+                        minVal = top[j]
+                        minIdx = j
+                    }
+                }
+            }
+            var sum: Float = 0
+            for j in 0..<k { sum += top[j] }
+            return (sum, max(0, minVal))
+        }
+        let droppedSum = topSum - minTop
+        let kept = count - trim
+        return (max(0, totalSum - droppedSum) / Float(kept), minTop)
     }
 
     private static func trimmedColumnCount(total: Int, enabled: Bool, config: Config) -> Int {

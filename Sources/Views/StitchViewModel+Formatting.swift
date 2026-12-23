@@ -55,6 +55,8 @@ extension StitchViewModel {
             }
         case .compositeFailed(let underlying):
             return "合成图像失败：\(underlying.localizedDescription)"
+        case .cancelled:
+            return "已取消拼接。"
         }
     }
 }

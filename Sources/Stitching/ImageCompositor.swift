@@ -21,7 +21,7 @@ enum ImageCompositor {
 
     /// A source image paired with the overlap (in rows) it shares with the *previous* image.
     /// The first segment's `overlap` is ignored.
-    struct Segment {
+    struct Segment: Sendable {
         let image: CGImage
         /// Overlap with the previous segment, in pixels of the common (normalized) width space.
         let overlap: Int
@@ -35,10 +35,26 @@ enum ImageCompositor {
         }
     }
 
-    enum CompositeError: Error {
+    static let maxBitmapBytes: Int64 = 320 * 1024 * 1024
+
+    enum CompositeError: LocalizedError {
         case empty
+        case outputTooLarge
         case contextCreationFailed
         case drawFailed
+
+        var errorDescription: String? {
+            switch self {
+            case .empty:
+                return "没有可拼接的图像。"
+            case .outputTooLarge:
+                return "拼接结果尺寸过大，超出渲染内存上限。"
+            case .contextCreationFailed:
+                return "无法创建拼接渲染上下文。"
+            case .drawFailed:
+                return "无法生成拼接图像。"
+            }
+        }
     }
 
     /// Composites segments top-to-bottom into one image of the given common width.
@@ -61,8 +77,10 @@ enum ImageCompositor {
         protectedBottomRows: Int = 0
     ) throws -> CGImage {
         let layout = try computeLayout(segments: segments, width: width)
-        guard width <= Int.max / 4, layout.totalHeight <= Int.max / (width * 4) else {
-            throw CompositeError.contextCreationFailed
+        let (rowBytes, rowOverflow) = Int64(width).multipliedReportingOverflow(by: 4)
+        let (totalBytes, totalOverflow) = rowBytes.multipliedReportingOverflow(by: Int64(layout.totalHeight))
+        guard !rowOverflow, !totalOverflow, totalBytes > 0, totalBytes <= maxBitmapBytes else {
+            throw CompositeError.outputTooLarge
         }
 
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
@@ -138,15 +156,17 @@ enum ImageCompositor {
             if i > 0 {
                 topY -= (layout.scaledHeights[i - 1] - layout.overlaps[i])
             }
-            let rect = CGRect(x: 0, y: CGFloat(topY - h), width: CGFloat(width), height: CGFloat(h))
             let cut = i > 0 ? (layout.overlaps[i] / 2) : 0
-            if cut > 0, h > cut {
-                ctx.saveGState()
-                ctx.clip(to: CGRect(x: 0, y: CGFloat(topY - h), width: CGFloat(width), height: CGFloat(h - cut)))
-                ctx.draw(seg.image, in: rect)
-                ctx.restoreGState()
-            } else {
-                ctx.draw(seg.image, in: rect)
+            let rect = CGRect(x: 0, y: CGFloat(topY - h), width: CGFloat(width), height: CGFloat(h))
+            autoreleasepool {
+                if cut > 0, h > cut {
+                    ctx.saveGState()
+                    ctx.clip(to: CGRect(x: 0, y: CGFloat(topY - h), width: CGFloat(width), height: CGFloat(h - cut)))
+                    ctx.draw(seg.image, in: rect)
+                    ctx.restoreGState()
+                } else {
+                    ctx.draw(seg.image, in: rect)
+                }
             }
         }
     }

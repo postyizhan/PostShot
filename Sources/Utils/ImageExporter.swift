@@ -32,11 +32,20 @@ enum ImageExporter {
         }
     }
 
-    enum ImageExporterError: Error {
+    enum ImageExporterError: LocalizedError {
         /// The `CGImage` could not be encoded into the requested format.
         case encodingFailed
         /// The encoded data could not be written to a temporary file.
         case fileWriteFailed(Error)
+
+        var errorDescription: String? {
+            switch self {
+            case .encodingFailed:
+                return "图像编码失败，请重试。"
+            case .fileWriteFailed:
+                return "无法写入临时导出文件，请检查存储空间。"
+            }
+        }
     }
 
     /// Encodes `image` into `Data` using the requested `format`.
@@ -70,9 +79,14 @@ enum ImageExporter {
     }
 
     /// Writes `data` to a uniquely named file in the system temporary directory and
-    /// returns its URL. `fileExtension` is used verbatim (e.g. "png", "jpg").
+    /// returns its URL. `fileExtension` is sanitized to ASCII alphanumerics (fallback `"bin"`).
     static func writeTemporaryFile(_ data: Data, fileExtension: String) throws -> URL {
-        let fileName = "PostShot-\(UUID().uuidString).\(fileExtension)"
+        let sanitized = String(fileExtension.unicodeScalars.filter { scalar in
+            let v = scalar.value
+            return (48...57).contains(v) || (65...90).contains(v) || (97...122).contains(v)
+        })
+        let ext = sanitized.isEmpty ? "bin" : sanitized
+        let fileName = "PostShot-\(UUID().uuidString).\(ext)"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
         do {
             try data.write(to: url, options: .atomic)
@@ -93,14 +107,14 @@ enum ImageExporter {
 
     private static func exportJPEG(_ image: CGImage, quality: CGFloat) throws -> Data {
         let clamped = max(0, min(quality, 1))
-        let flattened = flattenOverWhiteIfNeeded(image)
+        let flattened = try flattenOverWhiteIfNeeded(image)
         guard let data = UIImage(cgImage: flattened).jpegData(compressionQuality: clamped) else {
             throw ImageExporterError.encodingFailed
         }
         return data
     }
 
-    private static func flattenOverWhiteIfNeeded(_ image: CGImage) -> CGImage {
+    private static func flattenOverWhiteIfNeeded(_ image: CGImage) throws -> CGImage {
         let info = image.alphaInfo
         guard info != .none, info != .noneSkipFirst, info != .noneSkipLast else { return image }
         let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
@@ -108,12 +122,17 @@ enum ImageExporter {
             data: nil, width: image.width, height: image.height,
             bitsPerComponent: 8, bytesPerRow: image.width * 4, space: space,
             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-        ) else { return image }
+        ) else {
+            throw ImageExporterError.encodingFailed
+        }
         let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         ctx.setFillColor(UIColor.white.cgColor)
         ctx.fill(rect)
         ctx.draw(image, in: rect)
-        return ctx.makeImage() ?? image
+        guard let flattened = ctx.makeImage() else {
+            throw ImageExporterError.encodingFailed
+        }
+        return flattened
     }
 
     private static func exportHEIC(_ image: CGImage, quality: CGFloat) throws -> Data {
@@ -140,24 +159,59 @@ enum ImageExporter {
         let totalHeight = pageWidth * CGFloat(image.height) / CGFloat(image.width)
         guard totalHeight > 0 else { throw ImageExporterError.encodingFailed }
 
-        let uiImage = UIImage(cgImage: image)
+        let scaleY = CGFloat(image.height) / totalHeight
         let initialBounds = CGRect(x: 0, y: 0, width: pageWidth, height: min(totalHeight, maxPageHeight))
         let renderer = UIGraphicsPDFRenderer(bounds: initialBounds)
-        return renderer.pdfData { ctx in
+        var sliceFailed = false
+        let data = renderer.pdfData { ctx in
             var yOffset: CGFloat = 0
             while yOffset + 0.5 < totalHeight {
                 let pageHeight = min(maxPageHeight, totalHeight - yOffset)
-                let pageBounds = CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight)
-                ctx.beginPage(withBounds: pageBounds, pageInfo: [:])
-                let cgCtx = ctx.cgContext
-                cgCtx.saveGState()
-                cgCtx.setFillColor(UIColor.white.cgColor)
-                cgCtx.fill(pageBounds)
-                cgCtx.clip(to: pageBounds)
-                uiImage.draw(in: CGRect(x: 0, y: -yOffset, width: pageWidth, height: totalHeight))
-                cgCtx.restoreGState()
+                let ok = drawPDFPage(
+                    image: image,
+                    pageWidth: pageWidth,
+                    pageHeight: pageHeight,
+                    yOffset: yOffset,
+                    scaleY: scaleY,
+                    in: ctx
+                )
+                if !ok {
+                    sliceFailed = true
+                    return
+                }
                 yOffset += maxPageHeight
             }
         }
+        guard !sliceFailed else { throw ImageExporterError.encodingFailed }
+        return data
+    }
+
+    private static func drawPDFPage(
+        image: CGImage,
+        pageWidth: CGFloat,
+        pageHeight: CGFloat,
+        yOffset: CGFloat,
+        scaleY: CGFloat,
+        in ctx: UIGraphicsPDFRendererContext
+    ) -> Bool {
+        let pixelY = max(0, min(image.height - 1, Int((yOffset * scaleY).rounded(.down))))
+        let pixelEnd = max(pixelY + 1, min(image.height, Int(((yOffset + pageHeight) * scaleY).rounded(.up))))
+        let sliceRect = CGRect(x: 0, y: pixelY, width: image.width, height: pixelEnd - pixelY)
+        guard let slice = image.cropping(to: sliceRect) else { return false }
+
+        let pageBounds = CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight)
+        let drawTop = CGFloat(pixelY) / scaleY - yOffset
+        let drawHeight = CGFloat(pixelEnd - pixelY) / scaleY
+        autoreleasepool {
+            ctx.beginPage(withBounds: pageBounds, pageInfo: [:])
+            let cgCtx = ctx.cgContext
+            cgCtx.saveGState()
+            cgCtx.setFillColor(UIColor.white.cgColor)
+            cgCtx.fill(pageBounds)
+            cgCtx.clip(to: pageBounds)
+            UIImage(cgImage: slice).draw(in: CGRect(x: 0, y: drawTop, width: pageWidth, height: drawHeight))
+            cgCtx.restoreGState()
+        }
+        return true
     }
 }

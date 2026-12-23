@@ -39,6 +39,8 @@ struct DirectionAnalysis {
     let isHeavyZigZag: Bool
     let firstConflictPair: (top: Int, bottom: Int)?
     let firstConflictResult: OverlapResult?
+    /// Cached overlap results for adjacent original input pairs `(i, i + 1)`.
+    let adjacentPairs: [(fwd: OverlapResult?, rev: OverlapResult?)]
 }
 
 enum BacktrackOutcome<Connection> {
@@ -61,12 +63,19 @@ enum ScrollDirectionResolver {
     }
 
     private struct VoteTally {
-        var forwardMatches = 0, reverseMatches = 0
-        var forwardScoreSum: Float = 0, reverseScoreSum: Float = 0
+        var forwardMatches = 0
+        var reverseMatches = 0
+        var forwardScoreSum: Float = 0
+        var reverseScoreSum: Float = 0
 
         mutating func record(vote: Int, score: Float) {
-            if vote > 0 { forwardMatches += 1; forwardScoreSum += score }
-            else if vote < 0 { reverseMatches += 1; reverseScoreSum += score }
+            if vote > 0 {
+                forwardMatches += 1
+                forwardScoreSum += score
+            } else if vote < 0 {
+                reverseMatches += 1
+                reverseScoreSum += score
+            }
         }
     }
 
@@ -74,7 +83,10 @@ enum ScrollDirectionResolver {
         buffers: [PixelBuffer?], poolIndices: [Int]?, options: StitchEngine.Options, canonicalSize: PixelSize
     ) -> DirectionAnalysis {
         guard buffers.count >= 2 else {
-            return DirectionAnalysis(direction: .topToBottom, isHeavyZigZag: false, firstConflictPair: nil, firstConflictResult: nil)
+            return DirectionAnalysis(
+                direction: .topToBottom, isHeavyZigZag: false,
+                firstConflictPair: nil, firstConflictResult: nil, adjacentPairs: []
+            )
         }
         var tally = VoteTally()
         var steps: [StepVote] = []
@@ -82,7 +94,10 @@ enum ScrollDirectionResolver {
         for i in 0..<(buffers.count - 1) {
             let eval = evaluatePair(buffers[i], buffers[i + 1], config: options.detectorConfig)
             tally.record(vote: eval.vote, score: eval.score)
-            steps.append(StepVote(vote: eval.vote, shift: eval.shift, isDuplicate: eval.isDuplicate, fwdResult: eval.fwd, revResult: eval.rev))
+            steps.append(StepVote(
+                vote: eval.vote, shift: eval.shift, isDuplicate: eval.isDuplicate,
+                fwdResult: eval.fwd, revResult: eval.rev
+            ))
         }
         if tally.forwardMatches + tally.reverseMatches < 2 || tally.forwardMatches == tally.reverseMatches {
             addSkipOneVotes(buffers: buffers, steps: steps, config: options.detectorConfig, tally: &tally)
@@ -98,9 +113,11 @@ enum ScrollDirectionResolver {
         let direction: ScrollDirection = isReverse ? .bottomToTop : .topToBottom
         let frameHeight = buffers.compactMap { $0?.height }.first ?? 0
         let zigZag = detectHeavyZigZag(steps: steps, direction: direction, frameHeight: frameHeight)
+        let cached = steps.map { (fwd: $0.fwdResult, rev: $0.revResult) }
         return DirectionAnalysis(
             direction: direction, isHeavyZigZag: zigZag.isHeavy,
-            firstConflictPair: zigZag.pair, firstConflictResult: zigZag.result
+            firstConflictPair: zigZag.pair, firstConflictResult: zigZag.result,
+            adjacentPairs: cached
         )
     }
 
@@ -111,7 +128,9 @@ enum ScrollDirectionResolver {
         guard anchor >= 0, index > anchor, index < buffers.count,
               let anchorBuf = buffers[anchor], anchorBuf.height > 0 else { return .none }
         let frameHeight = anchorBuf.height
-        var prev = anchor, relY = 0, sawReverse = false
+        var prev = anchor
+        var relY = 0
+        var sawReverse = false
         let upper = min(buffers.count, index + maxBacktrackFrames)
 
         for j in index..<upper {
@@ -119,9 +138,10 @@ enum ScrollDirectionResolver {
             let rev = OverlapDetector.detect(top: curBuf, bottom: prevBuf, config: config)
             let fwd = OverlapDetector.detect(top: prevBuf, bottom: curBuf, config: config)
             if rev.status == .duplicate {
-                if relY < 0 { sawReverse = true }
+                // Identical frame leaves cumulative scroll displacement unchanged.
             } else if rev.status == .matched && (fwd.status != .matched || rev.bestScore >= fwd.bestScore) {
-                relY -= max(0, curBuf.height - rev.overlap); sawReverse = true
+                relY -= max(0, curBuf.height - rev.overlap)
+                sawReverse = true
             } else if fwd.status == .matched && relY < 0 {
                 relY += max(0, prevBuf.height - fwd.overlap)
             } else {
@@ -170,9 +190,10 @@ enum ScrollDirectionResolver {
         if range.contains(where: { buffers[$0] == nil }) { return false }
         guard range.count >= 2 else { return true }
         for i in range.lowerBound..<(range.upperBound - 1) {
-            if hasBidirectionalAdvance(buffers[i]!, buffers[i + 1]!, config: config) { return false }
-            if i + 2 < range.upperBound,
-               hasBidirectionalAdvance(buffers[i]!, buffers[i + 2]!, config: config) { return false }
+            guard let cur = buffers[i], let next = buffers[i + 1] else { return false }
+            if hasBidirectionalAdvance(cur, next, config: config) { return false }
+            if i + 2 < range.upperBound, let skipNext = buffers[i + 2],
+               hasBidirectionalAdvance(cur, skipNext, config: config) { return false }
         }
         return true
     }
@@ -198,9 +219,10 @@ enum ScrollDirectionResolver {
     ) -> (vote: Int, score: Float, shift: Int, isDuplicate: Bool, fwd: OverlapResult?, rev: OverlapResult?) {
         guard let a, let b else { return (0, 0, 0, false, nil, nil) }
         let fwd = OverlapDetector.detect(top: a, bottom: b, config: config)
+        if fwd.status == .duplicate { return (0, 0, 0, true, fwd, nil) }
         let rev = OverlapDetector.detect(top: b, bottom: a, config: config)
-        if fwd.status == .duplicate { return (0, 0, 0, true, fwd, rev) }
-        let fwdOk = fwd.status == .matched, revOk = rev.status == .matched
+        let fwdOk = fwd.status == .matched
+        let revOk = rev.status == .matched
         if fwdOk && !revOk { return (1, fwd.bestScore, max(0, a.height - fwd.overlap), false, fwd, rev) }
         if revOk && !fwdOk { return (-1, rev.bestScore, max(0, a.height - rev.overlap), false, fwd, rev) }
         if fwdOk && revOk {
@@ -230,12 +252,14 @@ enum ScrollDirectionResolver {
         let poolStep = last >= first ? 1 : -1
         let sampleCount = min(6, pairCount)
         for k in 0..<sampleCount {
-            let offset = sampleCount == 1 ? 0 : (k * (pairCount - 1)) / (sampleCount - 1)
-            let p = first + offset * poolStep
-            let b0 = loadPoolBuffer(at: p, options: options, canonicalSize: canonicalSize)
-            let b1 = loadPoolBuffer(at: p + poolStep, options: options, canonicalSize: canonicalSize)
-            let eval = evaluatePair(b0, b1, config: options.detectorConfig)
-            tally.record(vote: eval.vote, score: eval.score)
+            autoreleasepool {
+                let offset = sampleCount == 1 ? 0 : (k * (pairCount - 1)) / (sampleCount - 1)
+                let p = first + offset * poolStep
+                let b0 = loadPoolBuffer(at: p, options: options, canonicalSize: canonicalSize)
+                let b1 = loadPoolBuffer(at: p + poolStep, options: options, canonicalSize: canonicalSize)
+                let eval = evaluatePair(b0, b1, config: options.detectorConfig)
+                tally.record(vote: eval.vote, score: eval.score)
+            }
         }
     }
 
@@ -255,12 +279,17 @@ enum ScrollDirectionResolver {
     ) -> (isHeavy: Bool, pair: (top: Int, bottom: Int)?, result: OverlapResult?) {
         let majorDir = (direction == .topToBottom) ? 1 : -1
         let minorDir = -majorDir
-        var minorTravel = 0, minorBurstCount = 0, prevNonZeroVote = 0, triggerIdx: Int?
+        var minorTravel = 0
+        var minorBurstCount = 0
+        var prevNonZeroVote = 0
+        var triggerIdx: Int?
         for (i, step) in steps.enumerated() {
             if step.vote == minorDir {
                 if prevNonZeroVote != minorDir { minorBurstCount += 1 }
                 minorTravel += step.shift
-                if triggerIdx == nil, frameHeight > 0, minorTravel > frameHeight || minorBurstCount > 2 { triggerIdx = i }
+                if triggerIdx == nil, frameHeight > 0, minorTravel > frameHeight || minorBurstCount > 2 {
+                    triggerIdx = i
+                }
             }
             if step.vote != 0 { prevNonZeroVote = step.vote }
         }

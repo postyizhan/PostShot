@@ -35,14 +35,14 @@ struct StitchSeam: Equatable {
 
 /// Supplies dense intermediate frames recorded between adjacent primary frames so `StitchEngine`
 /// can automatically backfill fast-scroll gaps or rescue trailing content right before an outlier.
-struct FrameBackfillSource: @unchecked Sendable {
+struct FrameBackfillSource: Sendable {
     /// Pool index corresponding to each image passed into `StitchEngine` (`count == images.count`).
     let poolIndices: [Int]
     /// Loads an uncropped full-resolution `CGImage` at `poolIndex` from the recording pool.
     let loadFrame: @Sendable (Int) -> CGImage?
 }
 
-struct StitchReport: @unchecked Sendable {
+struct StitchReport: Sendable {
     let image: CGImage
     /// 0-based indices into the resolved top-to-bottom sequence skipped as outliers or backtracks.
     let skippedIndices: [Int]
@@ -60,22 +60,35 @@ struct StitchReport: @unchecked Sendable {
     let resolvedChain: StitchGraphResolver.ResolvedChain?
 
     init(
-        image: CGImage, skippedIndices: [Int], backfilledCount: Int, segmentSpans: [SegmentSpan],
-        orderAdjustment: OrderAdjustment = .none, resolvedOrder: [Int] = [], backtrackSkippedCount: Int = 0,
+        image: CGImage,
+        skippedIndices: [Int],
+        backfilledCount: Int,
+        segmentSpans: [SegmentSpan],
+        orderAdjustment: OrderAdjustment = .none,
+        resolvedOrder: [Int] = [],
+        backtrackSkippedCount: Int = 0,
         resolvedChain: StitchGraphResolver.ResolvedChain? = nil
     ) {
-        self.image = image; self.skippedIndices = skippedIndices; self.backfilledCount = backfilledCount
-        self.segmentSpans = segmentSpans; self.orderAdjustment = orderAdjustment
-        self.resolvedOrder = resolvedOrder; self.backtrackSkippedCount = backtrackSkippedCount
+        self.image = image
+        self.skippedIndices = skippedIndices
+        self.backfilledCount = backfilledCount
+        self.segmentSpans = segmentSpans
+        self.orderAdjustment = orderAdjustment
+        self.resolvedOrder = resolvedOrder
+        self.backtrackSkippedCount = backtrackSkippedCount
         self.resolvedChain = resolvedChain
     }
 }
 
-final class StitchEngine: @unchecked Sendable {
+final class StitchEngine: Sendable {
     struct Options {
         var detectorConfig: OverlapDetector.Config = .init()
         var topCropFraction: Float = 0
         var bottomCropFraction: Float = 0
+        /// Optional output-only head trim applied after alignment on the background queue.
+        var outputTopFraction: Float? = nil
+        /// Optional output-only tail trim applied after alignment on the background queue.
+        var outputBottomFraction: Float? = nil
         var headerMode: HeaderKeepMode = .none
         var keepFooter: Bool = false
         var removeScrollIndicator: Bool = true
@@ -88,13 +101,31 @@ final class StitchEngine: @unchecked Sendable {
         var allowAutoReorder: Bool = false
         /// Enables greedy keyframe thinning when adjacent recording frames overlap heavily.
         var preferSparseKeyframes: Bool = false
+        /// Cooperative cancellation check polled inside graph resolution and composition.
+        var isCancelled: (@Sendable () -> Bool)? = nil
     }
 
-    enum StitchError: Error {
+    enum StitchError: Error, LocalizedError {
         case noImages
         case invalidInput(profile: StitchInputProfile)
         case unsafeSeam(seam: StitchSeam)
         case compositeFailed(Error)
+        case cancelled
+
+        var errorDescription: String? {
+            switch self {
+            case .noImages:
+                return "请至少选择 2 张图片。"
+            case .invalidInput:
+                return "输入图片校验未通过，无法拼接。"
+            case .unsafeSeam:
+                return "未找到可靠重叠区域，无法安全拼接。"
+            case .compositeFailed(let underlying):
+                return "合成图像失败：\(underlying.localizedDescription)"
+            case .cancelled:
+                return "已取消拼接。"
+            }
+        }
     }
 
     typealias ProgressHandler = (Double) -> Void
@@ -134,6 +165,7 @@ final class StitchEngine: @unchecked Sendable {
         progress: ProgressHandler = { _ in }
     ) -> Result<StitchReport, StitchError> {
         guard !rawImages.isEmpty else { return .failure(.noImages) }
+        if options.isCancelled?() == true { return .failure(.cancelled) }
         let images: [CGImage]
         switch cropAll(rawImages, options: options) {
         case .failure(let error): return .failure(error)
@@ -147,8 +179,11 @@ final class StitchEngine: @unchecked Sendable {
             canonicalSize: profile.canonicalSize, progress: progress
         )
         switch resolved {
-        case .failure(let error): return .failure(error)
-        case .success(let chain): return compositeChain(chain, width: profile.canonicalSize.width, options: options, progress: progress)
+        case .failure(let error):
+            return .failure(error)
+        case .success(let chain):
+            if options.isCancelled?() == true { return .failure(.cancelled) }
+            return compositeChain(chain, width: profile.canonicalSize.width, options: options, progress: progress)
         }
     }
 
@@ -182,9 +217,25 @@ final class StitchEngine: @unchecked Sendable {
     private func compositeChain(
         _ chain: StitchGraphResolver.ResolvedChain, width: Int, options: Options, progress: ProgressHandler
     ) -> Result<StitchReport, StitchError> {
+        let segments: [ImageCompositor.Segment]
+        let preservedTopRows: Int
+        let preservedBottomRows: Int
+        if options.outputTopFraction != nil || options.outputBottomFraction != nil {
+            let applied = chain.segmentsWithOutputCrop(
+                topFraction: options.outputTopFraction ?? options.topCropFraction,
+                bottomFraction: options.outputBottomFraction ?? options.bottomCropFraction
+            )
+            segments = applied.segments
+            preservedTopRows = applied.preservedTopRows
+            preservedBottomRows = applied.preservedBottomRows
+        } else {
+            segments = chain.segments
+            preservedTopRows = chain.preservedTopRows
+            preservedBottomRows = chain.preservedBottomRows
+        }
         let result = buildReport(
-            segments: chain.segments, width: width, removeScrollIndicator: options.removeScrollIndicator,
-            preservedTopRows: chain.preservedTopRows, preservedBottomRows: chain.preservedBottomRows, chain: chain
+            segments: segments, width: width, removeScrollIndicator: options.removeScrollIndicator,
+            preservedTopRows: preservedTopRows, preservedBottomRows: preservedBottomRows, chain: chain
         )
         if case .success = result { progress(1) }
         return result
@@ -261,10 +312,13 @@ extension StitchGraphResolver.ResolvedChain {
         let safeTop = top
         let safeBottom = min(bottom, max(0, 0.90 - safeTop))
         var seg = baseSegments[0]
+        var appliedCrop = false
         if let raw = firstRawImage,
            let cropped = try? ImageNormalizer.crop(raw, topFraction: safeTop, bottomFraction: safeBottom) {
             seg = ImageCompositor.Segment(image: cropped, overlap: seg.overlap, sourceIndex: seg.sourceIndex)
+            appliedCrop = true
         }
+        guard appliedCrop else { return ([seg], 0, 0) }
         let topRows = firstRawImage.map {
             StitchGraphResolver.extraPreservedRows(rawImage: $0, baseCrop: alignmentTopCrop, keptCrop: safeTop, canonicalWidth: width)
         } ?? 0
@@ -286,28 +340,34 @@ extension StitchGraphResolver.ResolvedChain {
             requested: top, oppositeCrop: alignBottom, rawImage: firstRawImage,
             minCanonicalHeight: max(1, baseSegments[1].overlap + 4), canonicalWidth: width
         )
+        var appliedTop = false
         if let raw = firstRawImage, raw.height > 0,
            let cropped = try? ImageNormalizer.crop(raw, topFraction: safeTop, bottomFraction: alignBottom) {
-            result[0] = ImageCompositor.Segment(image: cropped, overlap: baseSegments[0].overlap, sourceIndex: baseSegments[0].sourceIndex)
+            result[0] = ImageCompositor.Segment(
+                image: cropped, overlap: baseSegments[0].overlap, sourceIndex: baseSegments[0].sourceIndex
+            )
+            appliedTop = true
         }
 
         let safeBottom = clampedEdgeFraction(
             requested: bottom, oppositeCrop: alignTop, rawImage: lastRawImage,
             minCanonicalHeight: max(1, baseSegments[lastIdx].overlap + 4), canonicalWidth: width
         )
+        var appliedBottom = false
         if let raw = lastRawImage, raw.height > 0,
            let cropped = try? ImageNormalizer.crop(raw, topFraction: alignTop, bottomFraction: safeBottom) {
             result[lastIdx] = ImageCompositor.Segment(
                 image: cropped, overlap: baseSegments[lastIdx].overlap, sourceIndex: baseSegments[lastIdx].sourceIndex
             )
+            appliedBottom = true
         }
 
-        let topRows = firstRawImage.map {
+        let topRows = appliedTop ? (firstRawImage.map {
             StitchGraphResolver.extraPreservedRows(rawImage: $0, baseCrop: alignmentTopCrop, keptCrop: safeTop, canonicalWidth: width)
-        } ?? 0
-        let bottomRows = lastRawImage.map {
+        } ?? 0) : 0
+        let bottomRows = appliedBottom ? (lastRawImage.map {
             StitchGraphResolver.extraPreservedRows(rawImage: $0, baseCrop: alignmentBottomCrop, keptCrop: safeBottom, canonicalWidth: width)
-        } ?? 0
+        } ?? 0) : 0
         return (result, topRows, bottomRows)
     }
 

@@ -8,13 +8,28 @@ import Photos
 /// originals into the system "Recently Deleted" bin.
 enum PhotoSaver {
 
-    enum PhotoSaverError: Error {
+    enum PhotoSaverError: LocalizedError {
         case authorizationDenied
         case encodingFailed
         case unsupportedFormat
         case saveFailed(Error)
         /// The user cancelled or denied the system delete-confirmation dialog.
         case deleteCancelled
+
+        var errorDescription: String? {
+            switch self {
+            case .authorizationDenied:
+                return "需要相册访问权限才能执行此操作。"
+            case .encodingFailed:
+                return "图像编码失败，无法保存到相册。"
+            case .unsupportedFormat:
+                return "当前格式不支持直接保存到相册。"
+            case .saveFailed(let error):
+                return "保存到相册失败：\(error.localizedDescription)"
+            case .deleteCancelled:
+                return "已取消删除原图。"
+            }
+        }
     }
 
     enum AlbumFallbackReason: Equatable, Sendable {

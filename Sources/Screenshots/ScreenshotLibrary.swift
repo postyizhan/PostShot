@@ -9,8 +9,15 @@ import Photos
 /// `ScreenshotImageLoader`, so discovery stays cheap even with a large library.
 enum ScreenshotLibrary {
 
-    enum LibraryError: Error {
+    enum LibraryError: LocalizedError {
         case authorizationDenied
+
+        var errorDescription: String? {
+            switch self {
+            case .authorizationDenied:
+                return "需要相册读取权限才能自动识别截图。"
+            }
+        }
     }
 
     /// Requests read authorization. Returns the resolved status (authorized/limited are usable).

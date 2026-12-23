@@ -118,11 +118,17 @@ enum ScrollIndicatorRemover {
     ) {
         let pillA = boxSmooth5(patchDualFlankScores(patch: patchA, zone: zone, rows: overlap))
         let pillB = boxSmooth5(patchDualFlankScores(patch: patchB, zone: zone, rows: overlap))
+        let canvasRaw = (0..<overlap).map { r -> Float in
+            let canvasY = seamStartY + r
+            guard canvasY >= 0, canvasY < totalHeight else { return 0 }
+            return canvasDualFlankScore(canvas: canvas, stride: stride, y: canvasY, zone: zone)
+        }
+        let canvasSmoothed = boxSmooth5(canvasRaw)
         let patchStride = zone.bandWidth * 4
         for r in 0..<overlap {
             let canvasY = seamStartY + r
             guard canvasY >= 0, canvasY < totalHeight else { continue }
-            let canvasScore = canvasDualFlankScore(canvas: canvas, stride: stride, y: canvasY, zone: zone)
+            let canvasScore = canvasSmoothed[r]
             let bestIsA = pillA[r] <= pillB[r]
             let bestScore = bestIsA ? pillA[r] : pillB[r]
             // Never overwrite the canvas unless the candidate frame has strictly lower capsule
@@ -182,8 +188,11 @@ enum ScrollIndicatorRemover {
     private static func patchDualFlankScores(patch: [UInt8], zone: Zone, rows: Int) -> [Float] {
         var out = [Float](repeating: 0, count: rows)
         let rowStride = zone.bandWidth * 4
-        for r in 0..<rows {
-            out[r] = rowDualFlankScore(rowPtr: patch, base: r * rowStride, zone: zone)
+        patch.withUnsafeBufferPointer { buf in
+            guard let base = buf.baseAddress else { return }
+            for r in 0..<rows {
+                out[r] = rowDualFlankScore(rowPtr: base.advanced(by: r * rowStride), zone: zone)
+            }
         }
         return out
     }
@@ -191,21 +200,19 @@ enum ScrollIndicatorRemover {
     private static func canvasDualFlankScore(
         canvas: UnsafeMutablePointer<UInt8>, stride: Int, y: Int, zone: Zone
     ) -> Float {
-        let base = y * stride + zone.refStartX * 4
-        let count = zone.bandWidth * 4
-        let slice = Array(UnsafeBufferPointer(start: canvas.advanced(by: base), count: count))
-        return rowDualFlankScore(rowPtr: slice, base: 0, zone: zone)
+        let rowPtr = UnsafePointer(canvas.advanced(by: y * stride + zone.refStartX * 4))
+        return rowDualFlankScore(rowPtr: rowPtr, zone: zone)
     }
 
-    private static func rowDualFlankScore(rowPtr: [UInt8], base: Int, zone: Zone) -> Float {
-        let left = meanRGB(rowPtr, base: base, startCol: 0, count: zone.refWidth)
+    private static func rowDualFlankScore(rowPtr: UnsafePointer<UInt8>, zone: Zone) -> Float {
+        let left = meanRGB(rowPtr, startCol: 0, count: zone.refWidth)
         let outerStart = zone.refWidth + zone.trackWidth
-        let right = meanRGB(rowPtr, base: base, startCol: outerStart, count: zone.outerWidth)
+        let right = meanRGB(rowPtr, startCol: outerStart, count: zone.outerWidth)
         let leftL = luma(left.r, left.g, left.b)
         let rightL = luma(right.r, right.g, right.b)
         var peak: Float = 0
         for s in 0..<zone.trackWidth {
-            let p = base + (zone.refWidth + s) * 4
+            let p = (zone.refWidth + s) * 4
             let dL = pixelDiff(rowPtr[p], rowPtr[p + 1], rowPtr[p + 2], left.r, left.g, left.b, leftL)
             let dR = pixelDiff(rowPtr[p], rowPtr[p + 1], rowPtr[p + 2], right.r, right.g, right.b, rightL)
             peak = max(peak, min(dL, dR))
@@ -214,13 +221,17 @@ enum ScrollIndicatorRemover {
     }
 
     private static func meanRGB(
-        _ buf: [UInt8], base: Int, startCol: Int, count: Int
+        _ buf: UnsafePointer<UInt8>, startCol: Int, count: Int
     ) -> (r: Float, g: Float, b: Float) {
         let inv = 1.0 / Float(max(1, count))
-        var sr: Float = 0, sg: Float = 0, sb: Float = 0
+        var sr: Float = 0
+        var sg: Float = 0
+        var sb: Float = 0
         for i in 0..<count {
-            let p = base + (startCol + i) * 4
-            sr += Float(buf[p]); sg += Float(buf[p + 1]); sb += Float(buf[p + 2])
+            let p = (startCol + i) * 4
+            sr += Float(buf[p])
+            sg += Float(buf[p + 1])
+            sb += Float(buf[p + 2])
         }
         return (sr * inv, sg * inv, sb * inv)
     }
@@ -251,7 +262,10 @@ enum ScrollIndicatorRemover {
 
         var y = bodyRange.lowerBound
         while y < bodyRange.upperBound {
-            guard stats[y].valid, stats[y].pillPeak >= 10.0 else { y += 1; continue }
+            guard stats[y].valid, stats[y].pillPeak >= 10.0 else {
+                y += 1
+                continue
+            }
             var end = y + 1
             while end < bodyRange.upperBound,
                   stats[end].valid, stats[end].pillPeak >= 10.0,
@@ -271,19 +285,34 @@ enum ScrollIndicatorRemover {
         canvas: UnsafeMutablePointer<UInt8>, stride: Int, y: Int, zone: Zone
     ) -> FlankStats {
         let rowBase = y * stride
-        var minL: Float = 255, maxL: Float = 0
-        var sr: Float = 0, sg: Float = 0, sb: Float = 0
-        let flankCols = Array(zone.refStartX..<zone.trackStartX) + Array(zone.outerStartX..<zone.width)
-        for x in flankCols {
-            let p = rowBase + x * 4
-            let r = Float(canvas[p]), g = Float(canvas[p + 1]), b = Float(canvas[p + 2])
-            let l = luma(r, g, b)
-            minL = min(minL, l); maxL = max(maxL, l)
-            sr += r; sg += g; sb += b
+        var minL: Float = 255
+        var maxL: Float = 0
+        var sr: Float = 0
+        var sg: Float = 0
+        var sb: Float = 0
+        var count = 0
+        func accumulate(_ range: Range<Int>) {
+            for x in range {
+                let p = rowBase + x * 4
+                let r = Float(canvas[p])
+                let g = Float(canvas[p + 1])
+                let b = Float(canvas[p + 2])
+                let l = luma(r, g, b)
+                minL = min(minL, l)
+                maxL = max(maxL, l)
+                sr += r
+                sg += g
+                sb += b
+                count += 1
+            }
         }
+        accumulate(zone.refStartX..<zone.trackStartX)
+        accumulate(zone.outerStartX..<zone.width)
         guard (maxL - minL) <= 10.0 else { return FlankStats(valid: false) }
-        let inv = 1.0 / Float(max(1, flankCols.count))
-        let mR = sr * inv, mG = sg * inv, mB = sb * inv
+        let inv = 1.0 / Float(max(1, count))
+        let mR = sr * inv
+        let mG = sg * inv
+        let mB = sb * inv
         let mLuma = luma(mR, mG, mB)
         var peak: Float = 0
         for x in zone.trackStartX..<zone.outerStartX {

@@ -86,6 +86,7 @@ enum ImageNormalizer {
         let bottomPixels = Int((Float(image.height) * bottom).rounded(.down))
         let height = image.height - topPixels - bottomPixels
         guard image.width > 0, height > 0 else { throw Error.cropFailed }
+        if topPixels == 0, bottomPixels == 0 { return image }
         // CGImage cropping rectangles use the image raster's top-left row convention.
         guard let result = image.cropping(to: CGRect(x: 0, y: topPixels, width: image.width, height: height)) else {
             throw Error.cropFailed
@@ -114,8 +115,13 @@ enum ImageNormalizer {
         guard width > 0, height > 0, width <= Int.max / 4, (width * 4) <= Int.max / height else {
             throw Error.metadataInvalid
         }
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else {
+            throw Error.contextCreationFailed
+        }
+        if isCanonicalSRGB(image, canonicalSpace: space) {
+            return image
+        }
+        guard let context = CGContext(
                 data: nil,
                 width: width,
                 height: height,
@@ -130,5 +136,17 @@ enum ImageNormalizer {
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         guard let result = context.makeImage() else { throw Error.decodeFailed }
         return result
+    }
+
+    private static func isCanonicalSRGB(_ image: CGImage, canonicalSpace: CGColorSpace) -> Bool {
+        guard let space = image.colorSpace, space.name == canonicalSpace.name,
+              image.bitsPerComponent == 8,
+              image.bitsPerPixel == 32,
+              image.alphaInfo == .premultipliedLast,
+              !image.bitmapInfo.contains(.floatComponents) else {
+            return false
+        }
+        let byteOrder = image.bitmapInfo.intersection(.byteOrderMask)
+        return byteOrder.rawValue == 0 || byteOrder == .byteOrder32Big
     }
 }

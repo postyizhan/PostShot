@@ -54,25 +54,21 @@ struct PixelBuffer {
 
 extension PixelBuffer {
 
-    /// Builds a `PixelBuffer` from a `CGImage`, downsampling each row to `sampleWidth` samples.
-    ///
-    /// Draws the image into a `sampleWidth`-wide grayscale context (Core Graphics handles the
-    /// horizontal averaging) at full vertical resolution, then reads back luminance.
-    static func from(_ image: CGImage, sampleWidth: Int = PixelBuffer.sampleWidth) -> PixelBuffer? {
+    /// Renders `image` horizontally downsampled to `sampleWidth` raw 8-bit grayscale bytes
+    /// in top-down display order.
+    static func renderGrayscaleBytes(_ image: CGImage, sampleWidth: Int = PixelBuffer.sampleWidth) -> [UInt8]? {
         let height = image.height
         guard height > 0, sampleWidth > 0, sampleWidth <= Int.max / height else { return nil }
 
         let colorSpace = CGColorSpaceCreateDeviceGray()
-        let bytesPerRow = sampleWidth
         var pixels = [UInt8](repeating: 0, count: sampleWidth * height)
-
         let success: Bool = pixels.withUnsafeMutableBytes { ptr -> Bool in
             guard let ctx = CGContext(
                 data: ptr.baseAddress,
                 width: sampleWidth,
                 height: height,
                 bitsPerComponent: 8,
-                bytesPerRow: bytesPerRow,
+                bytesPerRow: sampleWidth,
                 space: colorSpace,
                 bitmapInfo: CGImageAlphaInfo.none.rawValue
             ) else { return false }
@@ -80,7 +76,16 @@ extension PixelBuffer {
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: sampleWidth, height: height))
             return true
         }
-        guard success else { return nil }
+        return success ? pixels : nil
+    }
+
+    /// Builds a `PixelBuffer` from a `CGImage`, downsampling each row to `sampleWidth` samples.
+    ///
+    /// Draws the image into a `sampleWidth`-wide grayscale context (Core Graphics handles the
+    /// horizontal averaging) at full vertical resolution, then reads back luminance.
+    static func from(_ image: CGImage, sampleWidth: Int = PixelBuffer.sampleWidth) -> PixelBuffer? {
+        let height = image.height
+        guard let pixels = renderGrayscaleBytes(image, sampleWidth: sampleWidth) else { return nil }
 
         // A bitmap context stores its first memory row as the TOP of the image, so reading
         // rows in memory order already yields top-down display order — no flip needed.

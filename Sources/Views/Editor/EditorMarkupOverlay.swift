@@ -168,7 +168,7 @@ private extension EditorMarkupOverlay {
                     layer.draw(Image(uiImage: blurPreviewImage), in: canvasRect)
                 }
             } else {
-                context.fill(path, with: .color(Color(white: 0.85, opacity: 0.55)))
+                context.fill(path, with: .color(Color(white: 0.12)))
             }
         }
     }

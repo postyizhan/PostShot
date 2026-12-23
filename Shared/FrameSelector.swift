@@ -115,6 +115,8 @@ enum FrameSelector {
         config: Config = Config()
     ) -> Decision {
         guard timestamp.isFinite else { return .skipThrottled }
+        // Hard cap wins even on the very first frame when maxFrames <= 0.
+        if config.maxFrames <= 0 { return .skipCapped }
         // First frame of the recording is always a keyframe (nothing to compare against).
         guard let last = state else { return .keep }
 
@@ -283,6 +285,11 @@ extension FrameSelector {
         /// Number of frames kept so far.
         var keptCount: Int { state?.keptCount ?? 0 }
 
+        /// Clears all kept state between broadcast sessions.
+        func reset() {
+            state = nil
+        }
+
         /// Evaluates one frame, advancing internal state on `.keep` and updating still-dwell time
         /// on `.skipDuplicate` so reading pauses don't prematurely relax `minScrollFraction`.
         func consider(_ signature: [Float], at timestamp: TimeInterval) -> Decision {
@@ -313,15 +320,18 @@ extension FrameSelector {
         }
         /// Forces a settled tail candidate into state (e.g. when ProMotion paused frame delivery
         /// after a throttled scroll endpoint or when the broadcast ends).
-        func recordForcedKeep(signature: [Float], at timestamp: TimeInterval) {
+        @discardableResult
+        func recordForcedKeep(signature: [Float], at timestamp: TimeInterval) -> Bool {
+            guard timestamp.isFinite else { return false }
             let safeTime = state.map { max(timestamp, $0.timestamp) } ?? timestamp
-            guard (state?.keptCount ?? 0) < config.maxFrames else { return }
+            guard (state?.keptCount ?? 0) < config.maxFrames else { return false }
             state = State(
                 signature: signature,
                 timestamp: safeTime,
                 keptCount: (state?.keptCount ?? 0) + 1,
                 lastStillTimestamp: nil
             )
+            return true
         }
     }
 }
