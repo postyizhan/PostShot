@@ -39,9 +39,11 @@ enum ChatAvatarDetector {
 
     /// Detects chat avatar rectangles in top-down normalized `[0, 1]` coordinates.
     static func detectAvatars(in cgImage: CGImage) -> [CGRect] {
-        guard let grid = makeDownscaledGrid(from: cgImage) else { return [] }
+        guard !Task.isCancelled, let grid = makeDownscaledGrid(from: cgImage) else { return [] }
         let leftRaw = scanGutter(grid: grid, isLeft: true)
+        guard !Task.isCancelled else { return [] }
         let rightRaw = scanGutter(grid: grid, isLeft: false)
+        guard !Task.isCancelled else { return [] }
         let leftKept = applyColumnConsensus(leftRaw)
         let rightKept = applyColumnConsensus(rightRaw)
         return (leftKept + rightKept).map { expandAndClamp($0.rect, fraction: 0.03) }
@@ -89,6 +91,7 @@ private extension ChatAvatarDetector {
         guard localW > grid.minSide else { return [] }
 
         let mask = buildForegroundMask(grid: grid, xStart: xStart, xEnd: xEnd, isLeft: isLeft)
+        guard !mask.isEmpty, !Task.isCancelled else { return [] }
         let components = extractComponents(mask: mask, width: localW, height: grid.height, isLeft: isLeft)
         return components.compactMap { validate(component: $0, grid: grid, xStart: xStart, localW: localW, isLeft: isLeft) }
     }
@@ -101,6 +104,7 @@ private extension ChatAvatarDetector {
 
         var y0 = 0
         while y0 < grid.height {
+            if Task.isCancelled { return [] }
             let y1 = min(grid.height, y0 + blockH)
             let (bg, spread) = estimateBlockBackground(grid: grid, y0: y0, y1: y1, isLeft: isLeft, stripW: stripW)
             let solidBG = spread <= 18
@@ -181,6 +185,7 @@ private extension ChatAvatarDetector {
         let innerEdgeX = isLeft ? width - 1 : 0
 
         for sy in 0..<height {
+            if Task.isCancelled { return [] }
             for sx in 0..<width {
                 let startIdx = sy * width + sx
                 guard mask[startIdx], !visited[startIdx] else { continue }

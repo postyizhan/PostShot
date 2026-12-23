@@ -14,6 +14,8 @@ struct ZoomableScrollView<Content: View>: UIViewRepresentable {
     private let content: Content
     /// Scale to jump to on a double-tap. 1.0 ↔ zoomedScale.
     var zoomedScale: CGFloat = 2.2
+    /// Optional content identity used to reset zoom when swapping displayed images.
+    var contentID: AnyHashable? = nil
     /// When true, pan requires 2 touches so single-finger drawing gestures pass to content.
     var isDrawingActive: Bool = false
     /// Controls whether double-tap zoom is enabled.
@@ -27,6 +29,7 @@ struct ZoomableScrollView<Content: View>: UIViewRepresentable {
 
     init(
         zoomedScale: CGFloat = 2.2,
+        contentID: AnyHashable? = nil,
         isDrawingActive: Bool = false,
         isDoubleTapZoomEnabled: Bool = true,
         viewportTracker: ZoomViewportTracker? = nil,
@@ -35,6 +38,7 @@ struct ZoomableScrollView<Content: View>: UIViewRepresentable {
         @ViewBuilder content: () -> Content
     ) {
         self.zoomedScale = zoomedScale
+        self.contentID = contentID
         self.isDrawingActive = isDrawingActive
         self.isDoubleTapZoomEnabled = isDoubleTapZoomEnabled
         self.viewportTracker = viewportTracker
@@ -44,15 +48,19 @@ struct ZoomableScrollView<Content: View>: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> UIScrollView {
-        let scrollView = UIScrollView()
+        let scrollView = CenteringScrollView()
         scrollView.delegate = context.coordinator
         scrollView.minimumZoomScale = 1.0
         scrollView.maximumZoomScale = 6.0
         scrollView.bouncesZoom = true
         scrollView.showsVerticalScrollIndicator = true
         scrollView.showsHorizontalScrollIndicator = false
+        scrollView.onLayout = { [weak coordinator = context.coordinator] view in
+            coordinator?.handleLayoutChange(in: view)
+        }
 
         let hosting = context.coordinator.hostingController
+        hosting.sizingOptions = .intrinsicContentSize
         hosting.view.translatesAutoresizingMaskIntoConstraints = false
         hosting.view.backgroundColor = .clear
         scrollView.addSubview(hosting.view)
@@ -85,18 +93,25 @@ struct ZoomableScrollView<Content: View>: UIViewRepresentable {
     }
 
     func updateUIView(_ scrollView: UIScrollView, context: Context) {
-        context.coordinator.hostingController.rootView = content
-        context.coordinator.zoomedScale = zoomedScale
-        context.coordinator.viewportTracker = viewportTracker
-        context.coordinator.onScrollOrZoomBegan = onScrollOrZoomBegan
-        context.coordinator.onSingleTap = onSingleTap
-        applyTouchPolicy(to: scrollView, coordinator: context.coordinator)
+        let coordinator = context.coordinator
+        coordinator.hostingController.rootView = content
+        coordinator.zoomedScale = zoomedScale
+        coordinator.viewportTracker = viewportTracker
+        coordinator.onScrollOrZoomBegan = onScrollOrZoomBegan
+        coordinator.onSingleTap = onSingleTap
+        if coordinator.lastContentID != contentID {
+            coordinator.lastContentID = contentID
+            coordinator.resetZoom(in: scrollView)
+        }
+        applyTouchPolicy(to: scrollView, coordinator: coordinator)
+        coordinator.updateContentInset(in: scrollView)
     }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
             hostingController: UIHostingController(rootView: content),
             zoomedScale: zoomedScale,
+            contentID: contentID,
             viewportTracker: viewportTracker,
             onScrollOrZoomBegan: onScrollOrZoomBegan,
             onSingleTap: onSingleTap
@@ -125,9 +140,20 @@ struct ZoomableScrollView<Content: View>: UIViewRepresentable {
         }
     }
 
+    private final class CenteringScrollView: UIScrollView {
+        var onLayout: ((UIScrollView) -> Void)?
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            onLayout?(self)
+        }
+    }
+
     final class Coordinator: NSObject, UIScrollViewDelegate {
         let hostingController: UIHostingController<Content>
         var zoomedScale: CGFloat
+        var lastContentID: AnyHashable?
+        private var lastUnscaledSize: CGSize = .zero
         weak var viewportTracker: ZoomViewportTracker?
         var onScrollOrZoomBegan: (() -> Void)?
         var onSingleTap: (() -> Void)?
@@ -137,12 +163,14 @@ struct ZoomableScrollView<Content: View>: UIViewRepresentable {
         init(
             hostingController: UIHostingController<Content>,
             zoomedScale: CGFloat,
+            contentID: AnyHashable?,
             viewportTracker: ZoomViewportTracker?,
             onScrollOrZoomBegan: (() -> Void)?,
             onSingleTap: (() -> Void)?
         ) {
             self.hostingController = hostingController
             self.zoomedScale = zoomedScale
+            self.lastContentID = contentID
             self.viewportTracker = viewportTracker
             self.onScrollOrZoomBegan = onScrollOrZoomBegan
             self.onSingleTap = onSingleTap
@@ -165,15 +193,71 @@ struct ZoomableScrollView<Content: View>: UIViewRepresentable {
         }
 
         func scrollViewDidZoom(_ scrollView: UIScrollView) {
+            updateContentInset(in: scrollView)
             updateViewportCenter(in: scrollView)
+        }
+
+        func handleLayoutChange(in scrollView: UIScrollView) {
+            let unscaledSize = hostingController.view.bounds.size
+            if lastUnscaledSize.width > 1, lastUnscaledSize.height > 1,
+               unscaledSize.width > 1, unscaledSize.height > 1,
+               scrollView.zoomScale > 1.01 {
+                let widthChanged = abs(unscaledSize.width - lastUnscaledSize.width) / lastUnscaledSize.width > 0.2
+                let heightChanged = abs(unscaledSize.height - lastUnscaledSize.height) / lastUnscaledSize.height > 0.2
+                if widthChanged || heightChanged {
+                    resetZoom(in: scrollView)
+                }
+            }
+            if unscaledSize.width > 1 && unscaledSize.height > 1 {
+                lastUnscaledSize = unscaledSize
+            }
+            updateContentInset(in: scrollView)
+            updateViewportCenter(in: scrollView)
+        }
+
+        func resetZoom(in scrollView: UIScrollView) {
+            if scrollView.zoomScale != 1.0 {
+                scrollView.setZoomScale(1.0, animated: false)
+            }
+            scrollView.setContentOffset(.zero, animated: false)
+            updateContentInset(in: scrollView)
+        }
+
+        func updateContentInset(in scrollView: UIScrollView) {
+            let boundsSize = scrollView.bounds.size
+            let contentSize = scrollView.contentSize
+            guard boundsSize.width > 1, boundsSize.height > 1,
+                  contentSize.width > 1, contentSize.height > 1 else { return }
+            let horizontalInset = max(0, (boundsSize.width - contentSize.width) * 0.5)
+            let verticalInset = max(0, (boundsSize.height - contentSize.height) * 0.5)
+            let target = UIEdgeInsets(
+                top: verticalInset, left: horizontalInset,
+                bottom: verticalInset, right: horizontalInset
+            )
+            let current = scrollView.contentInset
+            if abs(current.top - target.top) > 0.5
+                || abs(current.left - target.left) > 0.5
+                || abs(current.bottom - target.bottom) > 0.5
+                || abs(current.right - target.right) > 0.5 {
+                scrollView.contentInset = target
+                if verticalInset > 0, !scrollView.isDragging, !scrollView.isDecelerating, !scrollView.isZooming {
+                    scrollView.contentOffset.y = -verticalInset
+                }
+            }
         }
 
         private func updateViewportCenter(in scrollView: UIScrollView) {
             guard let tracker = viewportTracker else { return }
-            let contentW = max(1, scrollView.contentSize.width)
-            let contentH = max(1, scrollView.contentSize.height)
-            let cx = (scrollView.contentOffset.x + scrollView.bounds.width * 0.5) / contentW
-            let cy = (scrollView.contentOffset.y + scrollView.bounds.height * 0.5) / contentH
+            let viewBounds = hostingController.view.bounds
+            let contentW = max(1, viewBounds.width)
+            let contentH = max(1, viewBounds.height)
+            let visibleCenter = CGPoint(
+                x: scrollView.contentOffset.x + scrollView.bounds.width * 0.5,
+                y: scrollView.contentOffset.y + scrollView.bounds.height * 0.5
+            )
+            let centerInContent = scrollView.convert(visibleCenter, to: hostingController.view)
+            let cx = (centerInContent.x - viewBounds.minX) / contentW
+            let cy = (centerInContent.y - viewBounds.minY) / contentH
             tracker.normalizedCenter = CGPoint(
                 x: min(0.94, max(0.06, cx)),
                 y: min(0.94, max(0.06, cy))

@@ -90,7 +90,8 @@ struct GuideTutorialSheet: View {
             if page > 0 {
                 Button("上一步", action: handlePreviousTap)
                     .buttonStyle(AppleSecondaryButtonStyle())
-                    .frame(width: 104)
+                    .frame(minWidth: 92)
+                    .fixedSize(horizontal: true, vertical: false)
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
 
@@ -100,7 +101,7 @@ struct GuideTutorialSheet: View {
             }
             .buttonStyle(ApplePrimaryButtonStyle())
         }
-        .frame(height: 54)
+        .frame(minHeight: 54)
         .animation(AppleMotion.animation(AppleMotion.smooth, reduceMotion: reduceMotion), value: page > 0)
         .padding(.horizontal, 24)
         .padding(.top, 8)
@@ -217,7 +218,7 @@ private struct TutorialPage {
             visual: .manualEditExport,
             previewTag: "裁剪 | 标注 | 美化",
             title: "编辑美化后保存或拷贝",
-            body: "在底栏「裁剪 | 标注 | 美化」中调整范围与打码；美化默认开启，可点「原图」一键还原。最后点「导出 → 保存到相册」或「拷贝」。"
+            body: "在底栏「裁剪 | 标注 | 美化」中调整范围与打码；美化默认关闭，需要时可开启质感或自定义。回到预览后可点底栏「拷贝」，或点「导出」保存与分享。"
         ),
     ]
 

@@ -16,6 +16,7 @@ struct ContentView: View {
     @State private var showSettings = false
     @State private var showClearConfirm = false
     @State private var zoomedSessionID: String?
+    @State private var shortcutNotice: String?
     @State private var photoStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     @Namespace private var zoomNamespace
 
@@ -25,7 +26,7 @@ struct ContentView: View {
     @Environment(AppRouteCoordinator.self) private var routeCoordinator
     @Environment(\.scenePhase) private var scenePhase
 
-    private let gridColumns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+    private let gridColumns = [GridItem(.adaptive(minimum: 155, maximum: 220), spacing: 12)]
 
     init(selectedTab: Binding<Int> = .constant(0)) { _selectedTab = selectedTab }
 
@@ -36,10 +37,8 @@ struct ContentView: View {
                 .navigationTitle("拼图")
                 .toolbar { homeToolbar }
                 .navigationDestination(isPresented: $showManualEditor) {
-                    StitchEditorView(model: model, allowReselectPicker: true, onClose: {
-                        showManualEditor = false
-                    })
-                    .environment(settings)
+                    StitchEditorView(model: model, allowReselectPicker: true, onClose: { showManualEditor = false })
+                        .environment(settings)
                 }
                 .navigationDestination(isPresented: $showAutoEditor) { autoEditorDestination }
                 .sheet(isPresented: $showSettings) {
@@ -51,6 +50,9 @@ struct ContentView: View {
                 } message: { Text($0) }
         }
         .alert("无法准备截图", isPresented: $autoModel.isShowingError, presenting: autoModel.errorMessage) { _ in
+            Button("好", role: .cancel) {}
+        } message: { Text($0) }
+        .alert("无法自动拼图", isPresented: shortcutNoticeBinding, presenting: shortcutNotice) { _ in
             Button("好", role: .cancel) {}
         } message: { Text($0) }
         .onChange(of: model.images) { _, imgs in if !imgs.isEmpty && !showManualEditor { showManualEditor = true } }
@@ -72,12 +74,7 @@ struct ContentView: View {
     @ToolbarContentBuilder
     private var homeToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .navigationBarTrailing) {
-            PhotosPicker(
-                selection: $model.pickerItems,
-                maxSelectionCount: 20,
-                matching: .images,
-                photoLibrary: .shared()
-            ) {
+            PhotosPicker(selection: $model.pickerItems, maxSelectionCount: 20, matching: .images, photoLibrary: .shared()) {
                 Image(systemName: "plus").foregroundStyle(.primary)
             }
             .disabled(model.isStitching)
@@ -126,27 +123,14 @@ struct ContentView: View {
     // MARK: - Album Picker Helper
 
     private func albumPickerButton(title: String, isPrimary: Bool) -> some View {
-        PhotosPicker(
-            selection: $model.pickerItems,
-            maxSelectionCount: 20,
-            matching: .images,
-            photoLibrary: .shared()
-        ) {
+        PhotosPicker(selection: $model.pickerItems, maxSelectionCount: 20, matching: .images, photoLibrary: .shared()) {
             Text(title)
                 .font(.body.weight(.semibold))
                 .foregroundStyle(isPrimary ? DesignTokens.onInk : .primary)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 15)
-                .padding(.horizontal, 20)
-                .background(
-                    isPrimary ? DesignTokens.ink : Color(.secondarySystemGroupedBackground),
-                    in: Capsule()
-                )
-                .overlay {
-                    if !isPrimary {
-                        Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-                    }
-                }
+                .padding(.vertical, 15).padding(.horizontal, 20)
+                .background(isPrimary ? DesignTokens.ink : Color(.secondarySystemGroupedBackground), in: Capsule())
+                .overlay { if !isPrimary { Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1) } }
                 .contentShape(Capsule())
         }
         .disabled(model.isStitching)
@@ -363,27 +347,38 @@ struct ContentView: View {
         Task { await autoModel.discover() }
     }
 
+    private var shortcutNoticeBinding: Binding<Bool> {
+        Binding(get: { shortcutNotice != nil }, set: { if !$0 { shortcutNotice = nil } })
+    }
+
     private func requestPhotosFromHome() {
-        PHPhotoLibrary.requestAuthorization(for: .readWrite) { status in
-            DispatchQueue.main.async {
-                photoStatus = status
-                if status == .authorized || status == .limited { Task { await autoModel.discover() } }
-            }
+        Task { @MainActor in
+            let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+            photoStatus = status
+            if status == .authorized || status == .limited { await autoModel.discover() }
         }
     }
 
     private func handleAutoStitchShortcut() async {
-        let latest = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        photoStatus = latest
+        var latest = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         if latest == .notDetermined {
-            requestPhotosFromHome()
+            latest = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        }
+        photoStatus = latest
+        guard latest == .authorized || latest == .limited else {
+            shortcutNotice = "请在系统设置中允许访问相册后，再使用快捷自动拼图。"
             return
         }
-        guard latest == .authorized || latest == .limited else { return }
         await autoModel.discover()
-        guard case .loaded(let sessions) = autoModel.state,
-              let latestSession = sessions.first,
-              let prepared = await autoModel.makeStitchModel(for: latestSession) else { return }
+        guard case .loaded(let sessions) = autoModel.state, let latestSession = sessions.first else {
+            if case .failed(let message) = autoModel.state {
+                shortcutNotice = message
+            } else {
+                shortcutNotice = "未发现连续截屏（需同一页面连续截取 2 张以上），请先截图或手动选图。"
+            }
+            return
+        }
+        guard let prepared = await autoModel.makeStitchModel(for: latestSession) else { return }
         zoomedSessionID = nil
         preparedAutoModel = prepared
         showAutoEditor = true

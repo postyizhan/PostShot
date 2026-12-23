@@ -15,11 +15,16 @@ struct SegmentInspectCanvasView: View {
     @State private var replacePickerItem: PhotosPickerItem?
     @State private var isReplacing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     private var selectedSpan: SegmentSpan? {
         guard let selectedSpanID, let spans = model.result?.segmentSpans else { return nil }
         return spans.first { $0.id == selectedSpanID }
     }
+
+    private var actionBarBottomPadding: CGFloat { verticalSizeClass == .compact ? 98 : 116 }
+    private var scrollTopChromePadding: CGFloat { verticalSizeClass == .compact ? 56 : 64 }
+    private var scrollBottomDockPadding: CGFloat { verticalSizeClass == .compact ? 148 : 168 }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -27,7 +32,7 @@ struct SegmentInspectCanvasView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             actionBar
                 .padding(.horizontal, 16)
-                .padding(.bottom, 116)
+                .padding(.bottom, actionBarBottomPadding)
                 .appleAnimation(AppleMotion.snappy, value: selectedSpanID)
         }
         .onChange(of: model.result?.id) { selectedSpanID = nil }
@@ -56,17 +61,19 @@ struct SegmentInspectCanvasView: View {
             .padding(.vertical, 20)
             .porcelainCardStyle(cornerRadius: 20)
         } else if let image = displayResultImage, let spans = model.result?.segmentSpans, !spans.isEmpty {
-            ZoomableScrollView(isDoubleTapZoomEnabled: false) {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .overlay { segmentBandsOverlay(spans: spans) }
-                    .editorCanvasBeautify(markup)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 68)
-                    .padding(.bottom, 165)
+            GeometryReader { geo in
+                ZoomableScrollView(contentID: model.result?.id, isDoubleTapZoomEnabled: false) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .overlay { segmentBandsOverlay(spans: spans) }
+                        .editorCanvasBeautify(markup)
+                        .padding(.horizontal, 16)
+                        .padding(.top, geo.safeAreaInsets.top + scrollTopChromePadding)
+                        .padding(.bottom, geo.safeAreaInsets.bottom + scrollBottomDockPadding)
+                }
+                .ignoresSafeArea()
             }
-            .ignoresSafeArea()
         } else if let seam = model.failedSeam {
             SeamFailureRecoveryView(seam: seam, model: model, onOpenFrames: onOpenFrames)
                 .padding(.horizontal, 16)
@@ -139,6 +146,10 @@ struct SegmentInspectCanvasView: View {
         .frame(width: width, height: height, alignment: .topLeading)
         .scaleEffect(isSelected && !reduceMotion ? 1.008 : 1.0)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(span.sourceIndex.map { "第 \($0 + 1) 张分段" } ?? "录屏自动补齐分段")
+        .accessibilityHint("轻点选择或取消选择此分段")
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .onTapGesture {
             withAnimation(AppleMotion.animation(AppleMotion.snappy, reduceMotion: reduceMotion)) {
                 selectedSpanID = isSelected ? nil : span.id

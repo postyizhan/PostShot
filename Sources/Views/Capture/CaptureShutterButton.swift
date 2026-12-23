@@ -32,9 +32,6 @@ struct CaptureShutterButton: View {
                 accessibilityLabel: canStartBroadcast ? "开始录屏" : "停止录屏",
                 onPressChange: { pressed in
                     isPressed = pressed
-                    if pressed && canStartBroadcast {
-                        onShutterPressed()
-                    }
                 },
                 onActivate: {
                     if canStartBroadcast {

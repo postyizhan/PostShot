@@ -12,6 +12,7 @@ struct PostShotApp: App {
     @State private var routeCoordinator = AppRouteCoordinator.shared
     @State private var selectedTab = 0
     @State private var showOnboarding = false
+    @State private var didStart = false
 
     var body: some Scene {
         WindowGroup {
@@ -32,8 +33,8 @@ struct PostShotApp: App {
             .onChange(of: settings.backgroundKeepAliveEnabled) { _, enabled in
                 keepAlive.setAlwaysOn(enabled)
             }
-            .onChange(of: routeCoordinator.pendingRoute) { _, route in
-                handlePendingRoute(route)
+            .onChange(of: routeCoordinator.pendingRequest) { _, request in
+                handlePendingRoute(request?.route)
             }
             .fullScreenCover(isPresented: $showOnboarding) {
                 OnboardingView { preferredTab in
@@ -47,6 +48,9 @@ struct PostShotApp: App {
     }
 
     private func appDidAppear() {
+        guard !didStart else { return }
+        didStart = true
+
         keepAlive.setAlwaysOn(settings.backgroundKeepAliveEnabled)
         bridgeServer.onBroadcastStarted = {
             if selectedTab != 1 { selectedTab = 1 }
@@ -63,21 +67,23 @@ struct PostShotApp: App {
         }
         bridgeServer.start()
 
-        if !settings.hasCompletedOnboarding {
+        if !settings.hasCompletedOnboarding && routeCoordinator.pendingRequest == nil {
             showOnboarding = true
         }
-        handlePendingRoute(routeCoordinator.pendingRoute)
+        handlePendingRoute(routeCoordinator.pendingRequest?.route)
     }
 
     private func handlePendingRoute(_ route: AppShortcutRoute?) {
         guard let route else { return }
+        if !settings.hasCompletedOnboarding {
+            settings.hasCompletedOnboarding = true
+        }
+        showOnboarding = false
         switch route {
         case .openCaptureStudio:
-            showOnboarding = false
             selectedTab = 1
             _ = routeCoordinator.consume()
         case .autoStitchLatest:
-            showOnboarding = false
             selectedTab = 0
         }
     }

@@ -5,6 +5,7 @@ import SwiftUI
 /// and flag the scroll step in orange when capture is paused in the foreground.
 struct CaptureStepGuide: View {
     let statuses: [CaptureStepStatus]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -57,7 +58,7 @@ struct CaptureStepGuide: View {
             Image(systemName: "checkmark")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(DesignTokens.onInk)
-                .symbolEffect(.bounce, value: status)
+                .modifier(ConditionalSymbolBounce(active: !reduceMotion, value: status))
                 .frame(width: size, height: size)
                 .background(DesignTokens.ink, in: Circle())
         case .active:
@@ -70,7 +71,7 @@ struct CaptureStepGuide: View {
             Image(systemName: "pause.fill")
                 .font(.caption2.weight(.bold))
                 .foregroundStyle(.white)
-                .symbolEffect(.pulse, isActive: status == .attention)
+                .symbolEffect(.pulse, isActive: status == .attention && !reduceMotion)
                 .frame(width: size, height: size)
                 .background(Color.orange, in: Circle())
         case .pending:
@@ -79,6 +80,19 @@ struct CaptureStepGuide: View {
                 .foregroundStyle(.secondary)
                 .frame(width: size, height: size)
                 .overlay(Circle().strokeBorder(Color.primary.opacity(0.18), lineWidth: 1.5))
+        }
+    }
+}
+
+private struct ConditionalSymbolBounce<Value: Equatable>: ViewModifier {
+    let active: Bool
+    let value: Value
+
+    func body(content: Content) -> some View {
+        if active {
+            content.symbolEffect(.bounce, value: value)
+        } else {
+            content
         }
     }
 }

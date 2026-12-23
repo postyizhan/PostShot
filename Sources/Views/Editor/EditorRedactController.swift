@@ -10,6 +10,7 @@ final class EditorRedactController {
     private(set) var mosaicPreviewImage: UIImage?
     private(set) var blurPreviewImage: UIImage?
     private(set) var isScanningRedact: Bool = false
+    private(set) var lastScanWarning: String?
 
     @ObservationIgnored private var lastPreviewImageID: ObjectIdentifier?
     @ObservationIgnored private var lastScannedResultID: UUID?
@@ -30,6 +31,7 @@ final class EditorRedactController {
         blurPreviewImage = nil
         lastPreviewImageID = nil
         lastScannedResultID = nil
+        lastScanWarning = nil
     }
 
     /// Precomputes pixelated and blurred preview layers off the main thread for `displayImage`.
@@ -73,15 +75,18 @@ final class EditorRedactController {
         }
         scanTask?.cancel()
         isScanningRedact = true
+        lastScanWarning = nil
         let targetResultID = result.id
         let cgImage = result.image
 
         scanTask = Task {
-            var regions = await AutoRedactDetector.detectRegions(in: cgImage)
+            let scanResult = await AutoRedactDetector.scan(in: cgImage)
             guard !Task.isCancelled else {
                 isScanningRedact = false
                 return
             }
+            var regions = scanResult.regions
+            lastScanWarning = scanResult.failedBandCount > 0 ? "部分区域识别失败，请手动检查" : nil
             let targets = currentTargets()
             for idx in regions.indices {
                 regions[idx].isEnabled = targets.contains(regions[idx].category)

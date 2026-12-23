@@ -10,7 +10,9 @@ struct BroadcastPickerButton: UIViewRepresentable {
     /// Bundle id of the broadcast upload extension — preselects our extension in the picker.
     let extensionBundleID: String
     var accessibilityLabel: String
+    /// Visual press-state feedback only; do not trigger broadcast start side effects here.
     var onPressChange: (Bool) -> Void = { _ in }
+    /// Fires strictly on `.touchUpInside` so drag-off cancellations never arm broadcast start state.
     var onActivate: () -> Void = {}
 
     func makeUIView(context: Context) -> BroadcastPickerHostView {

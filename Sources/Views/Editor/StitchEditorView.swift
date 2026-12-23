@@ -15,6 +15,7 @@ struct StitchEditorView: View {
     @Environment(AppSettings.self) var settings
     @Environment(\.dismiss) var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     @State var mode: EditorMode = .preview
     @State var editTab: EditorPrimaryTab = .crop
@@ -243,39 +244,46 @@ struct StitchEditorView: View {
     }
 
     private func resultPreviewStage(image: UIImage) -> some View {
-        let topPad: CGFloat = mode == .edit ? 68 : 64
-        let bottomPad: CGFloat = mode == .edit ? 165 : 84
-        return ZoomableScrollView(
-            isDrawingActive: isDrawingToolActive,
-            isDoubleTapZoomEnabled: !isDrawingToolActive,
-            viewportTracker: viewportTracker,
-            onScrollOrZoomBegan: { markupCancelToken &+= 1 },
-            onSingleTap: mode == .preview ? {
-                withAnimation(AppleMotion.gentle) { isChromeHidden.toggle() }
-            } : nil
-        ) {
-            beautifiedResultImage(image)
-                .padding(.horizontal, 16)
-                .padding(.top, topPad)
-                .padding(.bottom, bottomPad)
-        }
-        .ignoresSafeArea()
-        .overlay(alignment: .top) {
-            if mode == .preview, let notice = model.stitchNotice, !isChromeHidden {
-                HStack(spacing: 6) {
-                    Image(systemName: "info.circle.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.primary)
-                    Text(notice)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
+        let topBarSpace: CGFloat = mode == .edit ? (verticalSizeClass == .compact ? 56 : 64) : 60
+        let bottomDockSpace: CGFloat = mode == .edit
+            ? (verticalSizeClass == .compact ? 140 : 168)
+            : (verticalSizeClass == .compact ? 72 : 84)
+        return GeometryReader { geo in
+            ZoomableScrollView(
+                contentID: model.result?.id,
+                isDrawingActive: isDrawingToolActive,
+                isDoubleTapZoomEnabled: !isDrawingToolActive,
+                viewportTracker: viewportTracker,
+                onScrollOrZoomBegan: { markupCancelToken &+= 1 },
+                onSingleTap: mode == .preview ? {
+                    withAnimation(AppleMotion.animation(AppleMotion.gentle, reduceMotion: reduceMotion)) {
+                        isChromeHidden.toggle()
+                    }
+                } : nil
+            ) {
+                beautifiedResultImage(image)
+                    .padding(.horizontal, 16)
+                    .padding(.top, geo.safeAreaInsets.top + topBarSpace)
+                    .padding(.bottom, geo.safeAreaInsets.bottom + bottomDockSpace)
+            }
+            .ignoresSafeArea()
+            .overlay(alignment: .top) {
+                if mode == .preview, let notice = model.stitchNotice, !isChromeHidden {
+                    HStack(spacing: 6) {
+                        Image(systemName: "info.circle.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text(notice)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .liquidGlass(in: Capsule())
+                    .padding(.top, geo.safeAreaInsets.top + 60)
+                    .allowsHitTesting(false)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .liquidGlass(in: Capsule())
-                .padding(.top, 64)
-                .allowsHitTesting(false)
             }
         }
     }

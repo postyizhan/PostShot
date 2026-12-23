@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import CoreGraphics
 import Foundation
+import NaturalLanguage
 import OSLog
 import Vision
 
@@ -54,6 +55,12 @@ struct AutoRedactRegion: Identifiable, Equatable, Hashable, Sendable {
     }
 }
 
+/// Result of an auto-redaction scan pass, reporting any band failures for user warning.
+struct AutoRedactScanResult: Sendable {
+    let regions: [AutoRedactRegion]
+    let failedBandCount: Int
+}
+
 /// Zero-dependency on-device detector for chat avatars, human faces, nicknames, and sensitive text entities.
 enum AutoRedactDetector {
 
@@ -104,9 +111,14 @@ enum AutoRedactDetector {
         }
     }
 
+    /// Detects chat avatars, human faces, nicknames, and sensitive entities, reporting band failures.
+    static func scan(in cgImage: CGImage) async -> AutoRedactScanResult {
+        await scanAsync(in: cgImage)
+    }
+
     /// Detects chat avatars, human faces, nicknames, phones, emails, ID cards, bank cards, and amounts.
     static func detectRegions(in cgImage: CGImage) async -> [AutoRedactRegion] {
-        await detectRegionsAsync(in: cgImage)
+        await scan(in: cgImage).regions
     }
 }
 
@@ -114,48 +126,52 @@ enum AutoRedactDetector {
 
 private extension AutoRedactDetector {
 
-    static func detectRegionsAsync(in cgImage: CGImage) async -> [AutoRedactRegion] {
+    nonisolated static func detectAvatarsAsync(in cgImage: CGImage) async -> [CGRect] {
+        guard !Task.isCancelled else { return [] }
+        return ChatAvatarDetector.detectAvatars(in: cgImage)
+    }
+
+    static func scanAsync(in cgImage: CGImage) async -> AutoRedactScanResult {
         let width = cgImage.width, height = cgImage.height
-        guard width > 0, height > 0 else { return [] }
+        guard width > 0, height > 0 else { return AutoRedactScanResult(regions: [], failedBandCount: 0) }
 
-        async let avatarRectsTask: [CGRect] = Task.detached(priority: .userInitiated) {
-            ChatAvatarDetector.detectAvatars(in: cgImage)
-        }.value
-
+        async let avatarRectsTask: [CGRect] = detectAvatarsAsync(in: cgImage)
         let bands = verticalBands(width: width, height: height)
         var faceRegions: [AutoRedactRegion] = []
         var textEntries: [RedactOCREntry] = []
+        var failedBandCount = 0
 
         for band in bands {
-            guard !Task.isCancelled else { return [] }
+            guard !Task.isCancelled else { return AutoRedactScanResult(regions: [], failedBandCount: 0) }
             guard let chunk = band.height == height
                 ? cgImage
                 : cgImage.cropping(to: CGRect(x: 0, y: band.y, width: width, height: band.height)) else {
+                failedBandCount += 1
                 continue
             }
             let result = await scanBand(chunk, bandY: band.y, bandHeight: band.height, totalHeight: height)
+            if result.failed { failedBandCount += 1 }
             faceRegions.append(contentsOf: result.faces)
             textEntries.append(contentsOf: result.texts)
         }
 
         let detectedAvatarRects = await avatarRectsTask
-        guard !Task.isCancelled else { return [] }
+        guard !Task.isCancelled else { return AutoRedactScanResult(regions: [], failedBandCount: 0) }
 
         let avatars = deduplicate(detectedAvatarRects.map {
             AutoRedactRegion(category: .avatar, normalizedRect: $0)
         })
-        let uniqueFaces = filterFacesCoveredByAvatars(
-            faces: deduplicate(faceRegions),
-            avatars: avatars
-        )
-        let avatarRects = avatars.map(\.normalizedRect)
+        let uniqueFaces = filterFacesCoveredByAvatars(faces: deduplicate(faceRegions), avatars: avatars)
         let textRegions = extractTextRegions(
             entries: textEntries,
-            avatarRects: avatarRects,
+            avatarRects: avatars.map(\.normalizedRect),
             imageWidth: width,
             imageHeight: height
         )
-        return avatars + uniqueFaces + deduplicate(textRegions)
+        return AutoRedactScanResult(
+            regions: avatars + uniqueFaces + deduplicate(textRegions),
+            failedBandCount: failedBandCount
+        )
     }
 
     static func verticalBands(width: Int, height: Int) -> [(y: Int, height: Int)] {
@@ -179,7 +195,7 @@ private extension AutoRedactDetector {
         bandY: Int,
         bandHeight: Int,
         totalHeight: Int
-    ) async -> (faces: [AutoRedactRegion], texts: [RedactOCREntry]) {
+    ) async -> (faces: [AutoRedactRegion], texts: [RedactOCREntry], failed: Bool) {
         let faceRequest = DetectFaceRectanglesRequest()
         var textRequest = RecognizeTextRequest()
         textRequest.recognitionLanguages = [
@@ -194,7 +210,7 @@ private extension AutoRedactDetector {
         async let textResults = perform(configuredTextRequest, on: image, label: "Text recognition", bandY: bandY)
         let (faces, recognizedTexts) = await (faceResults, textResults)
 
-        let faceRegions: [AutoRedactRegion] = faces.compactMap { obs in
+        let faceRegions: [AutoRedactRegion] = faces.items.compactMap { obs in
             let local = topDownNormalizedRect(fromVisionRect: obs.boundingBox.cgRect)
             let expanded = expandFaceRect(local)
             let global = mapToGlobal(expanded, bandY: bandY, bandHeight: bandHeight, totalHeight: totalHeight)
@@ -202,13 +218,13 @@ private extension AutoRedactDetector {
             return AutoRedactRegion(category: .face, normalizedRect: global)
         }
 
-        let texts: [RedactOCREntry] = recognizedTexts.compactMap { obs in
+        let texts: [RedactOCREntry] = recognizedTexts.items.compactMap { obs in
             guard let top = obs.topCandidates(1).first else { return nil }
             let local = topDownNormalizedRect(fromVisionRect: obs.boundingBox.cgRect)
             let global = mapToGlobal(local, bandY: bandY, bandHeight: bandHeight, totalHeight: totalHeight)
             return RedactOCREntry(text: top.string, rect: global, candidate: top, bandY: bandY, bandHeight: bandHeight)
         }
-        return (faceRegions, texts)
+        return (faceRegions, texts, faces.failed || recognizedTexts.failed)
     }
 
     static func perform<R: ImageProcessingRequest, T>(
@@ -216,16 +232,16 @@ private extension AutoRedactDetector {
         on image: CGImage,
         label: String,
         bandY: Int
-    ) async -> [T] where R.Result == [T] {
+    ) async -> (items: [T], failed: Bool) where R.Result == [T] {
         do {
-            return try await request.perform(on: image)
+            return (try await request.perform(on: image), false)
         } catch is CancellationError {
-            return []
+            return ([], false)
         } catch {
             if !Task.isCancelled {
                 logger.error("\(label, privacy: .public) failed at band y=\(bandY): \(error.localizedDescription, privacy: .public)")
             }
-            return []
+            return ([], !Task.isCancelled)
         }
     }
 
@@ -236,11 +252,13 @@ private extension AutoRedactDetector {
         imageHeight: Int
     ) -> [AutoRedactRegion] {
         var results: [AutoRedactRegion] = []
+        let nameTagger = NLTagger(tagSchemes: [.nameType])
         let resolve: (RedactOCREntry, Range<String.Index>) -> CGRect = { entry, range in
             subRect(for: entry, range: range, totalHeight: imageHeight)
         }
         for entry in entries {
-            for match in AutoRedactTextClassifier.classifySensitiveMatches(in: entry.text) {
+            let matches = AutoRedactTextClassifier.classifySensitiveMatches(in: entry.text, nameTagger: nameTagger)
+            for match in matches {
                 let rect = padTextRect(resolve(entry, match.range))
                 results.append(AutoRedactRegion(category: match.category, normalizedRect: rect, matchedText: match.substring))
             }
@@ -250,6 +268,7 @@ private extension AutoRedactDetector {
             avatarRects: avatarRects,
             imageWidth: imageWidth,
             imageHeight: imageHeight,
+            nameTagger: nameTagger,
             resolveSubRect: resolve
         ).map { region in
             AutoRedactRegion(
@@ -308,17 +327,42 @@ private extension AutoRedactDetector {
     static func deduplicate(_ regions: [AutoRedactRegion]) -> [AutoRedactRegion] {
         var kept: [AutoRedactRegion] = []
         for region in regions {
-            if let existingIdx = kept.firstIndex(where: {
+            guard let existingIdx = kept.firstIndex(where: {
                 $0.category == region.category && isOverlapping($0.normalizedRect, region.normalizedRect)
-            }) {
-                let existingArea = kept[existingIdx].normalizedRect.width * kept[existingIdx].normalizedRect.height
-                let candidateArea = region.normalizedRect.width * region.normalizedRect.height
-                if candidateArea > existingArea { kept[existingIdx] = region }
-            } else {
+            }) else {
                 kept.append(region)
+                continue
             }
+            kept[existingIdx] = mergeOrSelect(existing: kept[existingIdx], candidate: region)
         }
         return kept
+    }
+
+    static func mergeOrSelect(existing: AutoRedactRegion, candidate: AutoRedactRegion) -> AutoRedactRegion {
+        if iou(existing.normalizedRect, candidate.normalizedRect) >= 0.45 {
+            let mergedRect = clampUnitRect(existing.normalizedRect.union(candidate.normalizedRect))
+            let mergedText = candidate.matchedText.count > existing.matchedText.count
+                ? candidate.matchedText
+                : existing.matchedText
+            return AutoRedactRegion(
+                id: existing.id,
+                category: existing.category,
+                normalizedRect: mergedRect,
+                isEnabled: existing.isEnabled || candidate.isEnabled,
+                matchedText: mergedText
+            )
+        }
+        let existingArea = existing.normalizedRect.width * existing.normalizedRect.height
+        let candidateArea = candidate.normalizedRect.width * candidate.normalizedRect.height
+        return candidateArea > existingArea ? candidate : existing
+    }
+
+    static func iou(_ a: CGRect, _ b: CGRect) -> CGFloat {
+        let inter = a.intersection(b)
+        guard !inter.isNull, !inter.isEmpty else { return 0 }
+        let interArea = inter.width * inter.height
+        let unionArea = (a.width * a.height) + (b.width * b.height) - interArea
+        return unionArea > 0 ? interArea / unionArea : 0
     }
 
     static func isOverlapping(_ a: CGRect, _ b: CGRect) -> Bool {

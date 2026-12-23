@@ -10,10 +10,13 @@ struct SourceFramesSheet: View {
     @Binding var selectedIndex: Int
     var allowReselectPicker: Bool
     var onPreviewSingle: (Int) -> Void
+    var hapticsEnabled: Bool = true
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var draggingItemID: UUID?
     @State private var scrolledID: UUID?
+    @State private var reorderFeedbackTick = 0
 
     private let cardWidth: CGFloat = 96
     private let cardHeight: CGFloat = 152
@@ -38,7 +41,7 @@ struct SourceFramesSheet: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button {
-                        withAnimation(AppleMotion.snappy) {
+                        withAnimation(AppleMotion.animation(AppleMotion.snappy, reduceMotion: reduceMotion)) {
                             let count = model.images.count
                             model.reverseOrder()
                             if count > 0 {
@@ -58,6 +61,7 @@ struct SourceFramesSheet: View {
         .tint(DesignTokens.ink)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .sensoryFeedback(.selection, trigger: reorderFeedbackTick) { _, _ in hapticsEnabled }
     }
 
     private var framesCarousel: some View {
@@ -74,7 +78,7 @@ struct SourceFramesSheet: View {
         .scrollPosition(id: $scrolledID, anchor: .center)
         .onChange(of: selectedIndex) { _, newIndex in
             guard model.images.indices.contains(newIndex) else { return }
-            withAnimation(AppleMotion.gentle) {
+            withAnimation(AppleMotion.animation(AppleMotion.gentle, reduceMotion: reduceMotion)) {
                 scrolledID = model.images[newIndex].id
             }
         }
@@ -114,7 +118,9 @@ struct SourceFramesSheet: View {
                     targetID: item.id,
                     model: model,
                     selectedIndex: $selectedIndex,
-                    draggingID: $draggingItemID
+                    draggingID: $draggingItemID,
+                    reorderFeedbackTick: $reorderFeedbackTick,
+                    reduceMotion: reduceMotion
                 )
             )
             .contextMenu { cardContextMenu(for: index) }
@@ -196,7 +202,7 @@ struct SourceFramesSheet: View {
     private func move(from index: Int, offset: Int) {
         let target = index + offset
         guard model.images.indices.contains(index), model.images.indices.contains(target) else { return }
-        withAnimation(AppleMotion.snappy) {
+        withAnimation(AppleMotion.animation(AppleMotion.snappy, reduceMotion: reduceMotion)) {
             model.images.swapAt(index, target)
             selectedIndex = target
         }
@@ -204,7 +210,7 @@ struct SourceFramesSheet: View {
 
     private func removeTile(at index: Int) {
         guard model.images.indices.contains(index) else { return }
-        withAnimation(AppleMotion.snappy) {
+        withAnimation(AppleMotion.animation(AppleMotion.snappy, reduceMotion: reduceMotion)) {
             model.images.remove(at: index)
             selectedIndex = min(selectedIndex, max(0, model.images.count - 1))
         }
@@ -216,8 +222,8 @@ private struct FrameReorderDropDelegate: DropDelegate {
     let model: StitchViewModel
     @Binding var selectedIndex: Int
     @Binding var draggingID: UUID?
-
-    private let selectionHaptic = UISelectionFeedbackGenerator()
+    @Binding var reorderFeedbackTick: Int
+    let reduceMotion: Bool
 
     func dropEntered(info: DropInfo) {
         guard !model.isStitching,
@@ -227,7 +233,7 @@ private struct FrameReorderDropDelegate: DropDelegate {
               let toIndex = model.images.firstIndex(where: { $0.id == targetID }) else { return }
 
         let selectedID = model.images.indices.contains(selectedIndex) ? model.images[selectedIndex].id : nil
-        withAnimation(AppleMotion.snappy) {
+        withAnimation(AppleMotion.animation(AppleMotion.snappy, reduceMotion: reduceMotion)) {
             model.images.move(
                 fromOffsets: IndexSet(integer: fromIndex),
                 toOffset: toIndex > fromIndex ? toIndex + 1 : toIndex
@@ -236,7 +242,7 @@ private struct FrameReorderDropDelegate: DropDelegate {
                 selectedIndex = updatedIdx
             }
         }
-        selectionHaptic.selectionChanged()
+        reorderFeedbackTick &+= 1
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {

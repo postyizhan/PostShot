@@ -27,7 +27,7 @@ struct SingleImagePreviewView: View {
 
             TabView(selection: $currentIndex) {
                 ForEach(Array(images.enumerated()), id: \.element.id) { index, img in
-                    ZoomableScrollView {
+                    ZoomableScrollView(contentID: img.id) {
                         Image(uiImage: resolvedImage(for: img))
                             .resizable()
                             .scaledToFit()

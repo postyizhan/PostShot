@@ -10,14 +10,13 @@ struct SettingsView: View {
     @Environment(AudioKeepAlive.self) private var keepAlive
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var photoStatus: PHAuthorizationStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     @State private var showOnboarding = false
     @State private var showAlbumPicker = false
     @State private var showBackgroundKeepAliveAlert = false
     @State private var tutorialMode: TutorialMode?
-
-    private static let delayOptions = [0, 1, 2, 3, 5]
 
     var body: some View {
         @Bindable var settings = settings
@@ -54,8 +53,8 @@ struct SettingsView: View {
                 Text("开启后，在其他 App 中可直接从控制中心发起录屏。请勿上滑关闭 PostShot 后台，否则无法接收画面；后台待命会略微增加耗电。")
             }
             .onAppear(perform: refreshPhotoStatus)
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
-                refreshPhotoStatus()
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .active { refreshPhotoStatus() }
             }
         }
         .tint(DesignTokens.ink)
@@ -152,7 +151,7 @@ struct SettingsView: View {
                 .disabled(bridgeServer.isBroadcastActive)
 
             Picker("开录延迟", selection: $bridgeServer.extraDelaySeconds) {
-                ForEach(Self.delayOptions, id: \.self) { sec in
+                ForEach(FrameBridgeServer.delayOptions, id: \.self) { sec in
                     Text(sec == 0 ? "无延迟" : "\(sec) 秒").tag(sec)
                 }
             }

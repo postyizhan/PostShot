@@ -35,8 +35,6 @@ struct CapturePolicySheet: View {
     @Bindable var server: FrameBridgeServer
     @Environment(\.dismiss) private var dismiss
 
-    static let delayOptions = [0, 1, 2, 3, 5]
-
     var body: some View {
         NavigationStack {
             List {
@@ -46,7 +44,7 @@ struct CapturePolicySheet: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("开录延迟")
                         Picker("开录延迟", selection: $server.extraDelaySeconds) {
-                            ForEach(Self.delayOptions, id: \.self) { sec in
+                            ForEach(FrameBridgeServer.delayOptions, id: \.self) { sec in
                                 Text(sec == 0 ? "无" : "\(sec) 秒").tag(sec)
                             }
                         }

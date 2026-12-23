@@ -5,6 +5,8 @@ import UIKit
 @MainActor
 final class FeedbackManager {
 
+    static let shared = FeedbackManager()
+
     private let selectionGen    = UISelectionFeedbackGenerator()
     private let notificationGen = UINotificationFeedbackGenerator()
 
@@ -12,10 +14,6 @@ final class FeedbackManager {
 
     init(hapticsEnabled: Bool = true) {
         self.hapticsEnabled = hapticsEnabled
-        if hapticsEnabled {
-            selectionGen.prepare()
-            notificationGen.prepare()
-        }
     }
 
     // MARK: - Public API
@@ -27,16 +25,22 @@ final class FeedbackManager {
 
     /// Selection-changed haptic feedback.
     func selection() {
-        if hapticsEnabled { selectionGen.selectionChanged() }
+        guard hapticsEnabled else { return }
+        selectionGen.prepare()
+        selectionGen.selectionChanged()
     }
 
     /// Success notification haptic feedback.
     func success() {
-        if hapticsEnabled { notificationGen.notificationOccurred(.success) }
+        guard hapticsEnabled else { return }
+        notificationGen.prepare()
+        notificationGen.notificationOccurred(.success)
     }
 
     /// Error notification haptic feedback.
     func error() {
-        if hapticsEnabled { notificationGen.notificationOccurred(.error) }
+        guard hapticsEnabled else { return }
+        notificationGen.prepare()
+        notificationGen.notificationOccurred(.error)
     }
 }

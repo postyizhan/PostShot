@@ -8,6 +8,17 @@ enum AppShortcutRoute: Equatable, Sendable {
     case openCaptureStudio
 }
 
+/// Unique shortcut delivery wrapper so repeated triggers of the same route fire SwiftUI `onChange`.
+struct AppShortcutRequest: Equatable, Sendable {
+    let id: UUID
+    let route: AppShortcutRoute
+
+    init(id: UUID = UUID(), route: AppShortcutRoute) {
+        self.id = id
+        self.route = route
+    }
+}
+
 /// Bridges App Intent execution (which runs outside SwiftUI view lifetimes) to the active app UI.
 @MainActor
 @Observable
@@ -18,23 +29,27 @@ final class AppRouteCoordinator {
     /// allowing unit tests to verify intent routing without driving the live app host.
     static var intentSink: @MainActor (AppShortcutRoute) -> Void = { shared.enqueue($0) }
 
-    private(set) var pendingRoute: AppShortcutRoute?
+    private(set) var pendingRequest: AppShortcutRequest?
+
+    var pendingRoute: AppShortcutRoute? {
+        pendingRequest?.route
+    }
 
     init() {}
 
     func enqueue(_ route: AppShortcutRoute) {
-        pendingRoute = route
+        pendingRequest = AppShortcutRequest(route: route)
     }
 
     func consumeIfMatching(_ route: AppShortcutRoute) -> Bool {
-        guard pendingRoute == route else { return false }
-        pendingRoute = nil
+        guard pendingRequest?.route == route else { return false }
+        pendingRequest = nil
         return true
     }
 
     func consume() -> AppShortcutRoute? {
-        defer { pendingRoute = nil }
-        return pendingRoute
+        defer { pendingRequest = nil }
+        return pendingRequest?.route
     }
 }
 

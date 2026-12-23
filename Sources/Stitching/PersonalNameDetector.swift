@@ -5,19 +5,17 @@ import NaturalLanguage
 /// Zero-dependency personal name detector combining explicit field prefixes with offline `NLTagger` validation.
 enum PersonalNameDetector {
 
-    private static let labeledNameRegex = try? NSRegularExpression(
-        pattern: #"(?:真实姓名|姓名|收件人|收货人|寄件人|联系人|户名|持卡人|开户人|付款人|收款人|买家|卖家|申请人|办理人|乘车人|旅客|转账给)\s*[:：]\s*([\u4E00-\u9FFF·]{2,6}|[A-Za-z][A-Za-z .'-]{1,28})"#
-    )
-    private static let englishNameRegex = try? NSRegularExpression(
-        pattern: #"^[A-Z][a-z]{1,15}(?: [A-Z][a-z]{1,15}){1,2}$"#
-    )
+    nonisolated(unsafe) private static let labeledNameRegex = #/(?:真实姓名|姓名|收件人|收货人|寄件人|联系人|户名|持卡人|开户人|付款人|收款人|买家|卖家|申请人|办理人|乘车人|旅客|转账给)(?:(\s*[:：]\s*)|[ \t]+)([\u{4E00}-\u{9FFF}·]{2,12}|\p{Lu}[\p{L} .’'-]{1,32})/#
+
+    nonisolated(unsafe) private static let englishNameRegex: Regex<Substring> = #/^(?:\p{Lu}(?:['’]\p{Lu}\p{Ll}+|\p{Ll}+['’-]\p{Lu}?\p{Ll}+)|(?:\p{Lu}\.|\p{Lu}(?:['’]\p{Lu})?\p{Ll}+(?:['’-]\p{Lu}?\p{Ll}+)*)(?: (?:\p{Lu}\.|\p{Lu}(?:['’]\p{Lu})?\p{Ll}+(?:['’-]\p{Lu}?\p{Ll}+)*)){1,3})$/#
+
     private static let compoundSurnames: Set<String> = [
         "欧阳", "上官", "司马", "诸葛", "东方", "皇甫", "尉迟", "公孙",
         "慕容", "夏侯", "宇文", "长孙", "司徒", "司空", "端木", "令狐",
     ]
     private static let commonSurnames: Set<Character> = Set(
         "王李张刘陈杨黄赵吴周徐孙马朱胡郭何林高罗郑梁谢宋唐许邓韩冯曹彭曾肖田董袁潘于蒋蔡余杜叶程苏魏吕丁任沈姚卢姜崔钟谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万钱严覃武戴莫孔向汤"
-        + "常康施文牛樊葛邢安齐易乔伍庞颜倪庄聂章鲁岳翟殷詹申欧耿关兰焦俞左柳甘祝包宁尚符舒阮柯纪梅童凌毕季裴霍涂成苗谷盛曲翁冉骆蓝路游辛靳管柴蒙鲍华喻祁蒲房滕屈饶解牟艾尤阳时穆农司卓古吉缪简车项连芦麦褚娄窦戚岑景党宫费冷晏席卫米柏宗瞿桂全佟应臧闵苟邬边卞姬师和仇栾隋商刁沙荣巫寇桑郎甄丛仲虞敖巩明佘池查麻苑迟鲍"
+        + "常康施文牛樊葛邢安齐易乔伍庞颜倪庄聂章鲁岳翟殷詹申欧耿关兰焦俞左柳甘祝包宁尚符舒阮柯纪梅童凌毕季裴霍涂成苗谷盛曲翁冉骆蓝路游辛靳管柴蒙鲍华喻祁蒲房滕屈饶解牟艾尤阳时穆农司卓古吉缪简车项连芦麦褚娄窦戚岑景党宫费冷晏席卫米柏宗瞿桂全佟应臧闵苟邬边卞姬师和仇栾隋商刁沙荣巫寇桑郎甄丛仲虞敖巩明佘池查麻苑迟"
     )
     private static let chineseStopwords: Set<String> = [
         "中国", "北京", "上海", "深圳", "广州", "杭州", "成都", "南京", "武汉", "重庆",
@@ -32,18 +30,26 @@ enum PersonalNameDetector {
     ]
 
     /// Detects high-confidence personal names not overlapping `occupied` ranges.
-    static func detectNames(in text: String, excluding occupied: [Range<String.Index>]) -> [SensitiveTextMatch] {
+    static func detectNames(
+        in text: String,
+        excluding occupied: [Range<String.Index>],
+        tagger: NLTagger? = nil
+    ) -> [SensitiveTextMatch] {
         guard !text.isEmpty else { return [] }
         var matches: [SensitiveTextMatch] = []
         collectLabeledNames(in: text, excluding: occupied, into: &matches)
-        collectTaggedNames(in: text, excluding: occupied, into: &matches)
+        let activeTagger = tagger ?? NLTagger(tagSchemes: [.nameType])
+        collectTaggedNames(in: text, excluding: occupied, tagger: activeTagger, into: &matches)
         return matches.sorted { $0.range.lowerBound < $1.range.lowerBound }
     }
 
     static func isPlausibleChineseName(_ candidate: String) -> Bool {
         let count = candidate.count
+        guard !chineseStopwords.contains(candidate) else { return false }
+        if candidate.contains("·") {
+            return isPlausibleMiddleDotChineseName(candidate)
+        }
         guard (2...4).contains(count),
-              !chineseStopwords.contains(candidate),
               candidate.unicodeScalars.allSatisfy({ (0x4E00...0x9FFF).contains($0.value) }) else {
             return false
         }
@@ -55,9 +61,7 @@ enum PersonalNameDetector {
     }
 
     static func isPlausibleEnglishName(_ candidate: String) -> Bool {
-        guard let regex = englishNameRegex else { return false }
-        let range = NSRange(candidate.startIndex..<candidate.endIndex, in: candidate)
-        return regex.firstMatch(in: candidate, range: range) != nil
+        candidate.wholeMatch(of: englishNameRegex) != nil
     }
 }
 
@@ -65,23 +69,36 @@ enum PersonalNameDetector {
 
 private extension PersonalNameDetector {
 
+    static func isPlausibleMiddleDotChineseName(_ candidate: String) -> Bool {
+        guard (2...12).contains(candidate.count),
+              !candidate.hasPrefix("·"),
+              !candidate.hasSuffix("·"),
+              !candidate.contains("··") else {
+            return false
+        }
+        return candidate.unicodeScalars.allSatisfy { scalar in
+            scalar.value == 0x00B7 || (0x4E00...0x9FFF).contains(scalar.value)
+        }
+    }
+
     static func collectLabeledNames(
         in text: String,
         excluding occupied: [Range<String.Index>],
         into matches: inout [SensitiveTextMatch]
     ) {
-        guard let regex = labeledNameRegex else { return }
-        let full = NSRange(text.startIndex..<text.endIndex, in: text)
-        for found in regex.matches(in: text, range: full) {
-            guard found.numberOfRanges >= 2,
-                  let rawRange = Range(found.range(at: 1), in: text) else { continue }
-            let trimmed = trimTrailingPunctuation(in: text, range: rawRange)
-            guard let range = trimmed,
-                  !overlapsAny(range, occupied) && !matches.contains(where: { $0.range.overlaps(range) }) else {
+        for found in text.matches(of: labeledNameRegex) {
+            let hasColon = found.1 != nil
+            let rawRange = found.2.startIndex..<found.2.endIndex
+            guard let range = trimTrailingPunctuation(in: text, range: rawRange),
+                  !overlapsAny(range, occupied),
+                  !matches.contains(where: { $0.range.overlaps(range) }) else {
                 continue
             }
             let sub = String(text[range])
             guard sub.count >= 2, !chineseStopwords.contains(sub) else { continue }
+            if !hasColon {
+                guard isPlausibleChineseName(sub) || isPlausibleEnglishName(sub) else { continue }
+            }
             matches.append(SensitiveTextMatch(category: .name, range: range, substring: sub))
         }
     }
@@ -89,9 +106,9 @@ private extension PersonalNameDetector {
     static func collectTaggedNames(
         in text: String,
         excluding occupied: [Range<String.Index>],
+        tagger: NLTagger,
         into matches: inout [SensitiveTextMatch]
     ) {
-        let tagger = NLTagger(tagSchemes: [.nameType])
         tagger.string = text
         let options: NLTagger.Options = [.omitPunctuation, .omitWhitespace, .joinNames]
         let full = text.startIndex..<text.endIndex

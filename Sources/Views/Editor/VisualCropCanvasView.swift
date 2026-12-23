@@ -30,6 +30,7 @@ struct VisualCropCanvasView: View {
     @State private var displayThumbs: [UUID: UIImage] = [:]
     @State private var isDraggingCrop = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     private static let defaultMaxCrop: Float = 0.30
 
@@ -89,10 +90,12 @@ struct VisualCropCanvasView: View {
     }
 
     private var cropStageContainer: some View {
-        cropContent
+        let topPad: CGFloat = verticalSizeClass == .compact ? 56 : 68
+        let bottomPad: CGFloat = verticalSizeClass == .compact ? 140 : 168
+        return cropContent
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.top, 68)
-            .padding(.bottom, 165)
+            .padding(.top, topPad)
+            .padding(.bottom, bottomPad)
     }
 
     @ViewBuilder
@@ -160,8 +163,7 @@ struct VisualCropCanvasView: View {
                         onBeginDrag: onBeginDrag, onUpdateFraction: onUpdateFraction, onEndDrag: onEndCropDrag
                     )
                 }
-                .padding(.horizontal, 24)
-                .frame(maxHeight: .infinity)
+        .padding(.horizontal, 24).frame(maxHeight: .infinity)
         }
     }
 
@@ -232,7 +234,7 @@ private struct SingleEdgeCropOverlay: View {
 
     @State private var dragStartValue: Float?
     @State private var lastTickPercent: Int = -1
-    private let selectionHaptic = UISelectionFeedbackGenerator()
+    @State private var hapticTick = 0
 
     var body: some View {
         GeometryReader { geo in
@@ -250,6 +252,7 @@ private struct SingleEdgeCropOverlay: View {
                 }
             }
         }
+        .sensoryFeedback(.selection, trigger: hapticTick) { _, _ in hapticsEnabled }
     }
 
     private var handleBar: some View {
@@ -260,6 +263,19 @@ private struct SingleEdgeCropOverlay: View {
                 .shadow(color: Color.black.opacity(0.25), radius: 3, y: 1)
         }
         .frame(height: 44).contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(edge == .top ? "顶部裁切线" : "底部裁切线")
+        .accessibilityValue("\(Int(round(effectiveFraction * 100)))%")
+        .accessibilityAdjustableAction { adjustCrop(by: $0 == .increment ? 0.01 : -0.01) }
+    }
+
+    private func adjustCrop(by delta: Float) {
+        let clamped = min(maxCrop, max(0, effectiveFraction + delta))
+        guard abs(clamped - effectiveFraction) > 0.0001 else { return }
+        onBeginDrag()
+        onUpdateFraction(clamped)
+        onEndDrag()
+        hapticTick &+= 1
     }
 
     private var liveCropPill: some View {
@@ -279,7 +295,6 @@ private struct SingleEdgeCropOverlay: View {
                     dragStartValue = effectiveFraction
                     isDragging = true
                     onBeginDrag()
-                    if hapticsEnabled { selectionHaptic.prepare() }
                 }
                 let start = dragStartValue ?? effectiveFraction
                 let delta = Float(value.translation.height / frameHeight)
@@ -288,7 +303,7 @@ private struct SingleEdgeCropOverlay: View {
                 let pct = Int(round(clamped * 100))
                 if pct != lastTickPercent {
                     lastTickPercent = pct
-                    if hapticsEnabled { selectionHaptic.selectionChanged() }
+                    hapticTick &+= 1
                 }
             }
             .onEnded { _ in
@@ -316,9 +331,7 @@ struct SeamFailureRecoveryView: View {
                 Text("第 \(seam.topIndex + 1) 张与第 \(seam.bottomIndex + 1) 张未对齐")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
             }
-            if let message = model.errorMessage {
-                Text(message).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
+            if let message = model.errorMessage { Text(message).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             pairPreviewRow
             recoveryButtonsRow
         }
@@ -353,22 +366,14 @@ struct SeamFailureRecoveryView: View {
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 if model.images.count == 2 { recoveryButton("对调重拼") { model.swapPairAndRetry() } }
-                if model.images.count > 2, seam.isReverseConflict {
-                    recoveryButton("倒序重拼", isPrimary: true) { model.reverseAllAndRetry() }
-                }
+                if model.images.count > 2, seam.isReverseConflict { recoveryButton("倒序重拼", isPrimary: true) { model.reverseAllAndRetry() } }
                 if model.images.count > 2 {
                     recoveryButton("删第 \(top) 张") { model.removeFrameAndRetry(at: seam.topIndex) }
                     recoveryButton("删第 \(bottom) 张") { model.removeFrameAndRetry(at: seam.bottomIndex) }
                 }
-                if seam.topIndex > 0, model.images.count - seam.bottomIndex >= 2 {
-                    recoveryButton("从第 \(bottom) 张拼") { model.trimLeadingFramesAndRetry(from: seam.bottomIndex) }
-                }
-                if seam.topIndex >= 1, seam.bottomIndex < model.images.count - 1 {
-                    recoveryButton("只拼前 \(top) 张") { model.trimTrailingFramesAndRetry(keepingUpTo: seam.topIndex) }
-                }
-                if model.images.count > 2, !seam.isReverseConflict {
-                    recoveryButton("倒序重拼", isPrimary: false) { model.reverseAllAndRetry() }
-                }
+                if seam.topIndex > 0, model.images.count - seam.bottomIndex >= 2 { recoveryButton("从第 \(bottom) 张拼") { model.trimLeadingFramesAndRetry(from: seam.bottomIndex) } }
+                if seam.topIndex >= 1, seam.bottomIndex < model.images.count - 1 { recoveryButton("只拼前 \(top) 张") { model.trimTrailingFramesAndRetry(keepingUpTo: seam.topIndex) } }
+                if model.images.count > 2, !seam.isReverseConflict { recoveryButton("倒序重拼", isPrimary: false) { model.reverseAllAndRetry() } }
                 recoveryButton("管理素材", isPrimary: false, action: onOpenFrames)
             }
         }

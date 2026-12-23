@@ -18,9 +18,11 @@ struct OnboardingView: View {
                     workflowsSection
                     privacyCaption
                 }
+                .frame(maxWidth: 560)
                 .padding(.horizontal, 20)
                 .padding(.top, 4)
                 .padding(.bottom, 20)
+                .frame(maxWidth: .infinity)
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -103,9 +105,11 @@ struct OnboardingView: View {
                 .buttonStyle(AppleGhostButtonStyle())
             }
         }
+        .frame(maxWidth: 560)
         .padding(.horizontal, 20)
         .padding(.top, 8)
         .padding(.bottom, 16)
+        .frame(maxWidth: .infinity)
         .background(Color(.systemGroupedBackground))
     }
 
@@ -146,25 +150,45 @@ private struct OnboardingWorkflowCard: View {
                 Spacer(minLength: 0)
             }
 
-            HStack(spacing: 6) {
-                ForEach(Array(steps.enumerated()), id: \.offset) { idx, label in
-                    Text(label)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color(.tertiarySystemGroupedBackground), in: Capsule())
-                        .lineLimit(1)
-                    if idx < steps.count - 1 {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-                Spacer(minLength: 0)
+            ViewThatFits(in: .horizontal) {
+                stepPillsHorizontal
+                stepPillsVertical
             }
         }
         .padding(14)
         .appleCard(cornerRadius: 16)
+    }
+
+    private var stepPillsHorizontal: some View {
+        HStack(spacing: 6) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { idx, label in
+                stepPill(label)
+                    .fixedSize(horizontal: true, vertical: false)
+                if idx < steps.count - 1 {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var stepPillsVertical: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { _, label in
+                stepPill(label)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func stepPill(_ label: String) -> some View {
+        Text(label)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Color(.tertiarySystemGroupedBackground), in: Capsule())
     }
 }

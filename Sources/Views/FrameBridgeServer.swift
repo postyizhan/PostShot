@@ -31,6 +31,8 @@ final class FrameBridgeServer {
         let thumbnail: UIImage
     }
 
+    static let delayOptions = [0, 1, 2, 3, 5]
+
     private enum Keys {
         static let waitForAppSwitch = "capture.waitForAppSwitch"
         static let extraDelaySeconds = "capture.extraDelaySeconds"
@@ -77,7 +79,7 @@ final class FrameBridgeServer {
     ) {
         let waitSwitch = defaults.object(forKey: Keys.waitForAppSwitch) as? Bool ?? true
         let rawDelay = defaults.object(forKey: Keys.extraDelaySeconds) as? Int ?? 0
-        let delay = [0, 1, 2, 3, 5].contains(rawDelay) ? rawDelay : 0
+        let delay = Self.delayOptions.contains(rawDelay) ? rawDelay : 0
         self.userDefaults = defaults
         self.clock = clock
         self.transport = FrameBridgeTransport(clock: clock)

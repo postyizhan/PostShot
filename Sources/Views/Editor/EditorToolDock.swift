@@ -51,6 +51,7 @@ enum EditorTool: String, CaseIterable, Identifiable {
 struct EditorPrimaryTabPill: View {
     @Binding var selectedTab: EditorPrimaryTab
     var modifiedTabs: Set<EditorPrimaryTab>
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let dirtyDotYellow = Color(red: 1.0, green: 0.80, blue: 0.0)
 
@@ -59,7 +60,9 @@ struct EditorPrimaryTabPill: View {
             ForEach(EditorPrimaryTab.allCases) { tab in
                 let isSelected = selectedTab == tab
                 Button {
-                    withAnimation(AppleMotion.snappy) { selectedTab = tab }
+                    withAnimation(AppleMotion.animation(AppleMotion.snappy, reduceMotion: reduceMotion)) {
+                        selectedTab = tab
+                    }
                 } label: {
                     VStack(spacing: 2) {
                         ZStack(alignment: .topTrailing) {
@@ -77,15 +80,16 @@ struct EditorPrimaryTabPill: View {
                             .lineLimit(1)
                     }
                     .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                    .frame(minWidth: 58, maxWidth: 72, minHeight: 48, maxHeight: 48)
+                    .frame(minWidth: 58, maxWidth: 72, minHeight: 48)
                     .background(Capsule().fill(isSelected ? Color.primary.opacity(0.10) : Color.clear))
                     .contentShape(Capsule())
                 }
                 .buttonStyle(AppleTactileButtonStyle())
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
         .padding(4)
-        .frame(height: 56)
+        .frame(minHeight: 56)
         .liquidGlass(in: Capsule(), interactive: true)
     }
 }
@@ -93,13 +97,16 @@ struct EditorPrimaryTabPill: View {
 /// Secondary bottom-zone selector pill for Crop mode (`顶部 | 底部 | 分段`).
 struct CropSubSelectorPill: View {
     @Binding var cropTab: CropAdjustTab
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(CropAdjustTab.allCases) { tab in
                 let isSelected = cropTab == tab
                 Button {
-                    withAnimation(AppleMotion.snappy) { cropTab = tab }
+                    withAnimation(AppleMotion.animation(AppleMotion.snappy, reduceMotion: reduceMotion)) {
+                        cropTab = tab
+                    }
                 } label: {
                     Text(tab.title)
                         .font(.caption.weight(.semibold))
@@ -107,16 +114,17 @@ struct CropSubSelectorPill: View {
                         .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                         .padding(.horizontal, 14)
-                        .frame(height: 34)
+                        .frame(minHeight: 34)
                         .background(Capsule().fill(isSelected ? Color.primary.opacity(0.10) : Color.clear))
                         .frame(minHeight: 44)
                         .contentShape(Capsule())
                 }
                 .buttonStyle(AppleTactileButtonStyle())
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
         .padding(.horizontal, 4)
-        .frame(height: 42)
+        .frame(minHeight: 42)
         .liquidGlass(in: Capsule(), interactive: true)
     }
 }
@@ -124,13 +132,14 @@ struct CropSubSelectorPill: View {
 /// Secondary bottom-zone selector pill for Markup mode (`打码 | 文字 | 画笔`).
 struct MarkupSubSelectorPill: View {
     @Binding var activeTool: EditorTool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 4) {
             ForEach(EditorTool.allCases) { tool in
                 let isSelected = activeTool == tool
                 Button {
-                    withAnimation(AppleMotion.snappy) {
+                    withAnimation(AppleMotion.animation(AppleMotion.snappy, reduceMotion: reduceMotion)) {
                         activeTool = tool
                     }
                 } label: {
@@ -144,16 +153,17 @@ struct MarkupSubSelectorPill: View {
                     }
                     .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                     .padding(.horizontal, 12)
-                    .frame(height: 34)
+                    .frame(minHeight: 34)
                     .background(Capsule().fill(isSelected ? Color.primary.opacity(0.10) : Color.clear))
                     .frame(minHeight: 44)
                     .contentShape(Capsule())
                 }
                 .buttonStyle(AppleTactileButtonStyle())
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
         .padding(.horizontal, 4)
-        .frame(height: 42)
+        .frame(minHeight: 42)
         .liquidGlass(in: Capsule(), interactive: true)
     }
 }
@@ -162,6 +172,7 @@ struct MarkupSubSelectorPill: View {
 struct BeautifySubSelectorPill: View {
     @Binding var mode: BeautifyPresetMode
     @Binding var markup: EditorMarkupState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 4) {
@@ -180,21 +191,22 @@ struct BeautifySubSelectorPill: View {
                     }
                     .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                     .padding(.horizontal, 12)
-                    .frame(height: 34)
+                    .frame(minHeight: 34)
                     .background(Capsule().fill(isSelected ? Color.primary.opacity(0.10) : Color.clear))
                     .frame(minHeight: 44)
                     .contentShape(Capsule())
                 }
                 .buttonStyle(AppleTactileButtonStyle())
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
         .padding(.horizontal, 4)
-        .frame(height: 42)
+        .frame(minHeight: 42)
         .liquidGlass(in: Capsule(), interactive: true)
     }
 
     private func selectMode(_ preset: BeautifyPresetMode) {
-        withAnimation(AppleMotion.snappy) {
+        withAnimation(AppleMotion.animation(AppleMotion.snappy, reduceMotion: reduceMotion)) {
             switch preset {
             case .original:
                 mode = .original

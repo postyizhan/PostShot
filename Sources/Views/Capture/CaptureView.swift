@@ -113,9 +113,11 @@ struct CaptureView: View {
                 shutterSection(current)
                 lowerSection(current)
             }
+            .frame(maxWidth: 560)
             .padding(.horizontal, 16)
             .padding(.top, 20)
             .padding(.bottom, 32)
+            .frame(maxWidth: .infinity)
             .appleAnimation(AppleMotion.smooth, value: current)
         }
     }

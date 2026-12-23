@@ -50,14 +50,16 @@ enum ScreenshotLibrary {
 
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        options.fetchLimit = 300
         let assets = PHAsset.fetchAssets(in: album, options: options)
 
         var metas: [ScreenshotGrouping.ScreenshotMeta] = []
         metas.reserveCapacity(assets.count)
         assets.enumerateObjects { asset, _, _ in
+            guard let creationDate = asset.creationDate else { return }
             metas.append(ScreenshotGrouping.ScreenshotMeta(
                 id: asset.localIdentifier,
-                creationDate: asset.creationDate ?? .distantPast,
+                creationDate: creationDate,
                 pixelWidth: asset.pixelWidth,
                 pixelHeight: asset.pixelHeight
             ))

@@ -3,10 +3,18 @@ import Foundation
 import CoreGraphics
 import UIKit
 import Photos
+import UniformTypeIdentifiers
+import OSLog
+import os
 
 /// Saves a stitched `CGImage` to the user's photo album, and optionally moves source
 /// originals into the system "Recently Deleted" bin.
 enum PhotoSaver {
+
+    private static let logger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "com.postshot.app",
+        category: "PhotoSaver"
+    )
 
     enum PhotoSaverError: LocalizedError {
         case authorizationDenied
@@ -85,8 +93,14 @@ enum PhotoSaver {
         }
 
         let status = await requestReadWriteAuthorization()
-        guard status == .authorized || status == .limited else {
-            try await saveWithAddOnlyAuthorization(image, format: format)
+        guard status == .authorized else {
+            if status == .limited {
+                let data = try encodeImage(image, format: format)
+                let uti = try uniformTypeIdentifier(for: format)
+                try await performSave(data, uniformTypeIdentifier: uti)
+            } else {
+                try await saveWithAddOnlyAuthorization(image, format: format)
+            }
             return .savedToLibraryFallback(
                 targetAlbum: album,
                 reason: .readWritePermissionUnavailable
@@ -94,16 +108,19 @@ enum PhotoSaver {
         }
 
         let data = try encodeImage(image, format: format)
-        do {
-            try await performSave(data, toAlbumNamed: album)
+        let uti = try uniformTypeIdentifier(for: format)
+        let addedToAlbum = try await performSave(
+            data,
+            uniformTypeIdentifier: uti,
+            toAlbumNamed: album
+        )
+        if addedToAlbum {
             return .savedToAlbum(album)
-        } catch {
-            try await performSave(data)
-            return .savedToLibraryFallback(
-                targetAlbum: album,
-                reason: .albumOperationFailed
-            )
         }
+        return .savedToLibraryFallback(
+            targetAlbum: album,
+            reason: .albumOperationFailed
+        )
     }
 
     private static func saveWithAddOnlyAuthorization(
@@ -115,7 +132,8 @@ enum PhotoSaver {
             throw PhotoSaverError.authorizationDenied
         }
         let data = try encodeImage(image, format: format)
-        try await performSave(data)
+        let uti = try uniformTypeIdentifier(for: format)
+        try await performSave(data, uniformTypeIdentifier: uti)
     }
 
     // MARK: - Delete originals
@@ -159,7 +177,17 @@ enum PhotoSaver {
         do {
             return try ImageExporter.export(image, as: format)
         } catch {
+            logger.error("Failed to encode image for saving: \(error.localizedDescription, privacy: .public)")
             throw PhotoSaverError.encodingFailed
+        }
+    }
+
+    private static func uniformTypeIdentifier(for format: ImageExporter.ImageFormat) throws -> String {
+        switch format {
+        case .png:  return UTType.png.identifier
+        case .jpeg: return UTType.jpeg.identifier
+        case .heic: return UTType.heic.identifier
+        case .pdf:  throw PhotoSaverError.unsupportedFormat
         }
     }
 
@@ -181,11 +209,12 @@ enum PhotoSaver {
         return match
     }
 
-    private static func performSave(_ data: Data) async throws {
+    private static func performSave(_ data: Data, uniformTypeIdentifier: String) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             PHPhotoLibrary.shared().performChanges {
                 let request = PHAssetCreationRequest.forAsset()
                 let options = PHAssetResourceCreationOptions()
+                options.uniformTypeIdentifier = uniformTypeIdentifier
                 request.addResource(with: .photo, data: data, options: options)
             } completionHandler: { success, error in
                 resumeSaveContinuation(continuation, success: success, error: error)
@@ -193,25 +222,65 @@ enum PhotoSaver {
         }
     }
 
-    private static func performSave(_ data: Data, toAlbumNamed title: String) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+    private static func performSave(
+        _ data: Data,
+        uniformTypeIdentifier: String,
+        toAlbumNamed title: String
+    ) async throws -> Bool {
+        let albumFailure = OSAllocatedUnfairLock<String?>(initialState: nil)
+        return try await withCheckedThrowingContinuation { continuation in
             PHPhotoLibrary.shared().performChanges {
                 let assetRequest = PHAssetCreationRequest.forAsset()
                 let options = PHAssetResourceCreationOptions()
+                options.uniformTypeIdentifier = uniformTypeIdentifier
                 assetRequest.addResource(with: .photo, data: data, options: options)
-                guard let placeholder = assetRequest.placeholderForCreatedAsset else { return }
-                if let existingAlbum = findUserAlbum(named: title) {
-                    PHAssetCollectionChangeRequest(for: existingAlbum)?
-                        .addAssets([placeholder] as NSFastEnumeration)
-                } else {
-                    let createAlbum = PHAssetCollectionChangeRequest
-                        .creationRequestForAssetCollection(withTitle: title)
-                    createAlbum.addAssets([placeholder] as NSFastEnumeration)
+                guard let placeholder = assetRequest.placeholderForCreatedAsset else {
+                    albumFailure.withLock { $0 = "placeholderForCreatedAsset was nil" }
+                    return
                 }
+                addPlaceholder(placeholder, toAlbumNamed: title, failure: albumFailure)
             } completionHandler: { success, error in
-                resumeSaveContinuation(continuation, success: success, error: error)
+                if success {
+                    if let reason = albumFailure.withLock({ $0 }) {
+                        logger.error("Saved asset without album '\(title, privacy: .public)': \(reason, privacy: .public)")
+                        continuation.resume(returning: false)
+                    } else {
+                        continuation.resume(returning: true)
+                    }
+                    return
+                }
+                resumeAlbumSaveFailure(continuation, title: title, error: error)
             }
         }
+    }
+
+    private static func addPlaceholder(
+        _ placeholder: PHObjectPlaceholder,
+        toAlbumNamed title: String,
+        failure: OSAllocatedUnfairLock<String?>
+    ) {
+        if let existingAlbum = findUserAlbum(named: title) {
+            guard existingAlbum.canPerform(.addContent),
+                  let albumRequest = PHAssetCollectionChangeRequest(for: existingAlbum) else {
+                failure.withLock { $0 = "PHAssetCollectionChangeRequest unavailable" }
+                return
+            }
+            albumRequest.addAssets([placeholder] as NSFastEnumeration)
+        } else {
+            let createAlbum = PHAssetCollectionChangeRequest
+                .creationRequestForAssetCollection(withTitle: title)
+            createAlbum.addAssets([placeholder] as NSFastEnumeration)
+        }
+    }
+
+    private static func resumeAlbumSaveFailure(
+        _ continuation: CheckedContinuation<Bool, Error>,
+        title: String,
+        error: Error?
+    ) {
+        let resolvedError = error ?? NSError(domain: "com.postshot.photosaver", code: -1)
+        logger.error("Album save failed for '\(title, privacy: .public)': \(resolvedError.localizedDescription, privacy: .public)")
+        continuation.resume(throwing: PhotoSaverError.saveFailed(resolvedError))
     }
 
     private static func resumeSaveContinuation(
@@ -221,11 +290,10 @@ enum PhotoSaver {
     ) {
         if success {
             continuation.resume(returning: ())
-        } else if let error {
-            continuation.resume(throwing: PhotoSaverError.saveFailed(error))
         } else {
-            let fallback = NSError(domain: "com.postshot.photosaver", code: -1)
-            continuation.resume(throwing: PhotoSaverError.saveFailed(fallback))
+            let resolvedError = error ?? NSError(domain: "com.postshot.photosaver", code: -1)
+            logger.error("Photo library save failed: \(resolvedError.localizedDescription, privacy: .public)")
+            continuation.resume(throwing: PhotoSaverError.saveFailed(resolvedError))
         }
     }
 
@@ -246,6 +314,7 @@ enum PhotoSaver {
                     if isUserCancelled {
                         continuation.resume(throwing: PhotoSaverError.deleteCancelled)
                     } else {
+                        logger.error("Delete originals failed: \(error.localizedDescription, privacy: .public)")
                         continuation.resume(throwing: PhotoSaverError.saveFailed(error))
                     }
                 } else {

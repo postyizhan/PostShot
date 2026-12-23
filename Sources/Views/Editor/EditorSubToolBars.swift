@@ -10,7 +10,7 @@ struct DockAdaptiveGlassContainer<Content: View>: View {
             rowContent
             ScrollView(.horizontal, showsIndicators: false) { rowContent }
         }
-        .frame(height: 44)
+        .frame(minHeight: 44)
         .clipShape(Capsule())
         .liquidGlass(in: Capsule(), interactive: true)
     }
@@ -61,6 +61,7 @@ struct CropModeGlassPill<Value: Hashable>: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(AppleTactileButtonStyle())
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
         .padding(.horizontal, 4)
@@ -76,14 +77,16 @@ struct CropModeGlassPill<Value: Hashable>: View {
 struct TextSubBar: View {
     @Binding var markup: EditorMarkupState
     let onAddTextSticker: () -> Void
-    private let swatches: [Color] = [.white, .black, .blue, .red, .yellow]
+    private let swatches: [(color: Color, label: String)] = [
+        (.white, "白色"), (.black, "黑色"), (.blue, "蓝色"), (.red, "红色"), (.yellow, "黄色"),
+    ]
 
     var body: some View {
         HStack(spacing: 6) {
             Button(action: onAddTextSticker) {
                 Text("+ 文字")
                     .font(.caption.weight(.semibold)).foregroundStyle(.primary)
-                    .padding(.horizontal, 12).frame(height: 32)
+                    .padding(.horizontal, 12).frame(minHeight: 32)
                     .background(Color.primary.opacity(0.10), in: Capsule())
                     .frame(minHeight: 44).contentShape(Capsule()).lineLimit(1)
             }
@@ -92,8 +95,10 @@ struct TextSubBar: View {
             DockBarDivider()
 
             HStack(spacing: 0) {
-                ForEach(Array(swatches.enumerated()), id: \.offset) { _, color in
-                    ColorSwatchDot(color: color, isSelected: markup.textColor == color) { markup.textColor = color }
+                ForEach(Array(swatches.enumerated()), id: \.offset) { _, swatch in
+                    ColorSwatchDot(color: swatch.color, label: swatch.label, isSelected: markup.textColor == swatch.color) {
+                        markup.textColor = swatch.color
+                    }
                 }
             }
 
@@ -109,13 +114,16 @@ struct TextSubBar: View {
             }
             .buttonStyle(AppleTactileButtonStyle())
             .accessibilityLabel("文字底色气泡")
+            .accessibilityAddTraits(markup.textHasBackground ? .isSelected : [])
         }
     }
 }
 
 struct DrawSubBar: View {
     @Binding var markup: EditorMarkupState
-    private let swatches: [Color] = [.red, .orange, .yellow, .green, .blue]
+    private let swatches: [(color: Color, label: String)] = [
+        (.red, "红色"), (.orange, "橙色"), (.yellow, "黄色"), (.green, "绿色"), (.blue, "蓝色"),
+    ]
 
     var body: some View {
         HStack(spacing: 4) {
@@ -136,8 +144,10 @@ struct DrawSubBar: View {
             DockBarDivider()
 
             HStack(spacing: 0) {
-                ForEach(Array(swatches.enumerated()), id: \.offset) { _, color in
-                    ColorSwatchDot(color: color, isSelected: markup.brushColor == color) { markup.brushColor = color }
+                ForEach(Array(swatches.enumerated()), id: \.offset) { _, swatch in
+                    ColorSwatchDot(color: swatch.color, label: swatch.label, isSelected: markup.brushColor == swatch.color) {
+                        markup.brushColor = swatch.color
+                    }
                 }
             }
 
@@ -223,16 +233,18 @@ private struct DockFilterChip: View {
             Text(title)
                 .font(.caption.weight(isSelected ? .semibold : .medium))
                 .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                .padding(.horizontal, 12).frame(height: 32)
+                .padding(.horizontal, 12).frame(minHeight: 32)
                 .background(isSelected ? Color.primary.opacity(0.12) : Color.clear, in: Capsule())
                 .frame(minHeight: 44).contentShape(Capsule()).lineLimit(1)
         }
         .buttonStyle(AppleTactileButtonStyle())
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
 private struct ColorSwatchDot: View {
     let color: Color
+    let label: String
     let isSelected: Bool
     let action: () -> Void
 
@@ -241,10 +253,12 @@ private struct ColorSwatchDot: View {
             Circle().fill(color).frame(width: 20, height: 20)
                 .overlay(Circle().strokeBorder(Color.primary.opacity(0.18), lineWidth: 1))
                 .overlay(Circle().strokeBorder(isSelected ? Color.primary.opacity(0.85) : .clear, lineWidth: 2).padding(-3))
-                .frame(width: 28, height: 44)
+                .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(AppleTactileButtonStyle())
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -280,7 +294,7 @@ private struct BrushWidthChips: View {
                         .lineLimit(1)
                         .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                         .padding(.horizontal, 8)
-                        .frame(height: 32)
+                        .frame(minHeight: 32)
                         .background {
                             if isSelected {
                                 Capsule().fill(Color.primary.opacity(0.12))
@@ -291,6 +305,7 @@ private struct BrushWidthChips: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(AppleTactileButtonStyle())
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
         .fixedSize()

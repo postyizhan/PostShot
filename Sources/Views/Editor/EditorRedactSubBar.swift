@@ -49,7 +49,7 @@ struct RedactSubBar: View {
             }
             .fixedSize(horizontal: true, vertical: false)
             .font(.caption.weight(.semibold)).foregroundStyle(.primary)
-            .padding(.horizontal, 9).frame(height: 32)
+            .padding(.horizontal, 9).frame(minHeight: 32)
             .background(Color.primary.opacity(0.08), in: Capsule())
             .frame(minHeight: 44).contentShape(Capsule())
         }
@@ -103,7 +103,7 @@ struct RedactSubBar: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(enabledCount > 0 ? Color.primary : Color.secondary)
-                .padding(.horizontal, 9).frame(height: 32)
+                .padding(.horizontal, 9).frame(minHeight: 32)
                 .background(Color.primary.opacity(0.08), in: Capsule())
                 .frame(minHeight: 44).contentShape(Capsule())
             }
@@ -193,7 +193,7 @@ private struct RedactSegmentButton: View {
                 .font(.caption.weight(isSelected ? .semibold : .medium)).lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                .padding(.horizontal, padH).frame(height: 32)
+                .padding(.horizontal, padH).frame(minHeight: 32)
                 .background {
                     if isSelected {
                         Capsule().fill(Color.primary.opacity(0.12)).matchedGeometryEffect(id: id, in: namespace)
@@ -202,5 +202,6 @@ private struct RedactSegmentButton: View {
                 .frame(minHeight: 44).contentShape(Capsule())
         }
         .buttonStyle(AppleTactileButtonStyle())
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

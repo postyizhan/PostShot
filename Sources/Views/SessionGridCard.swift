@@ -47,6 +47,7 @@ struct SessionGridCard: View {
                 .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(AppleCardPressButtonStyle())
+        .accessibilityLabel("\(timeSummary)，\(session.count)张截图")
         .task(id: "\(session.id)-\(displayScale)") {
             guard let firstID = session.items.first?.id else { return }
             let scale = max(1, displayScale)
@@ -105,29 +106,62 @@ enum SessionThumbnailLoader {
         }
     }
 
+    private final class RequestBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var requestID: PHImageRequestID = PHInvalidImageRequestID
+        private var isCancelled = false
+
+        func set(_ id: PHImageRequestID) {
+            lock.lock()
+            requestID = id
+            let shouldCancel = isCancelled
+            lock.unlock()
+            if shouldCancel && id != PHInvalidImageRequestID {
+                PHImageManager.default().cancelImageRequest(id)
+            }
+        }
+
+        func cancel() {
+            lock.lock()
+            isCancelled = true
+            let id = requestID
+            requestID = PHInvalidImageRequestID
+            lock.unlock()
+            if id != PHInvalidImageRequestID {
+                PHImageManager.default().cancelImageRequest(id)
+            }
+        }
+    }
+
     static func loadThumbnail(assetID: String, targetSize: CGSize) async -> UIImage? {
         guard let asset = ScreenshotLibrary.asset(for: assetID) else { return nil }
-        return await withCheckedContinuation { continuation in
-            let once = OnceContinuation(continuation)
-            let opts = PHImageRequestOptions()
-            opts.deliveryMode = .highQualityFormat
-            opts.resizeMode = .exact
-            opts.isNetworkAccessAllowed = true
-            opts.isSynchronous = false
-            PHImageManager.default().requestImage(
-                for: asset,
-                targetSize: targetSize,
-                contentMode: .aspectFill,
-                options: opts
-            ) { img, info in
-                let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
-                let isCancelled = (info?[PHImageCancelledKey] as? Bool) ?? false
-                let hasError = info?[PHImageErrorKey] != nil
-                if isDegraded && !isCancelled && !hasError {
-                    return
+        let requestBox = RequestBox()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let once = OnceContinuation(continuation)
+                let opts = PHImageRequestOptions()
+                opts.deliveryMode = .highQualityFormat
+                opts.resizeMode = .exact
+                opts.isNetworkAccessAllowed = true
+                opts.isSynchronous = false
+                let id = PHImageManager.default().requestImage(
+                    for: asset,
+                    targetSize: targetSize,
+                    contentMode: .aspectFill,
+                    options: opts
+                ) { img, info in
+                    let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
+                    let isCancelled = (info?[PHImageCancelledKey] as? Bool) ?? false
+                    let hasError = info?[PHImageErrorKey] != nil
+                    if isDegraded && !isCancelled && !hasError {
+                        return
+                    }
+                    once.resume(img)
                 }
-                once.resume(img)
+                requestBox.set(id)
             }
+        } onCancel: {
+            requestBox.cancel()
         }
     }
 }
