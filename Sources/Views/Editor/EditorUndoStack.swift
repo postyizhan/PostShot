@@ -80,7 +80,7 @@ struct EditorObserverModifier: ViewModifier {
     let isEditMode: Bool
     let editTab: EditorPrimaryTab
     let cropTab: CropAdjustTab
-    let activeMarkupTool: EditorTool?
+    let activeMarkupTool: EditorTool
     var model: StitchViewModel
     let markup: EditorMarkupState
     let onEditModeChanged: (Bool) -> Void

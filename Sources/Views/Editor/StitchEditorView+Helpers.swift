@@ -66,7 +66,6 @@ extension StitchEditorView {
         undoStack.reset(to: initial)
         lastComposedOutputCrop = currentOutputCrop
         editTab = .crop; cropTab = .top; isChromeHidden = false
-        didShowDrawHintInSession = false
         beautifyMode = BeautifyPresetMode.matching(markup.beautifyPreferences)
         redactController.preparePreviewLayersIfNeeded(for: displayResultImage)
         withAnimation(AppleMotion.snappy) { mode = .edit }
@@ -137,12 +136,6 @@ extension StitchEditorView {
             guard !Task.isCancelled else { return }
             withAnimation(AppleMotion.gentle) { toastMessage = nil; toastSystemImage = nil }
         }
-    }
-
-    func showDrawHintIfNeeded() {
-        guard isDrawingToolActive, !didShowDrawHintInSession else { return }
-        didShowDrawHintInSession = true
-        showToast("单指标注 · 双指滚动", isError: false, systemImage: "hand.draw")
     }
 
     func recompositeIfOutputCropDirty() {

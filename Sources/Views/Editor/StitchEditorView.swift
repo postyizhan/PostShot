@@ -20,7 +20,7 @@ struct StitchEditorView: View {
     @State var editTab: EditorPrimaryTab = .crop
     @State var isChromeHidden = false
     @State var cropTab: CropAdjustTab = .top
-    @State var activeMarkupTool: EditorTool? = .draw
+    @State var activeMarkupTool: EditorTool = .draw
     @State var beautifyMode: BeautifyPresetMode = .original
     @State var markup = EditorMarkupState()
     @State var selectedIndex: Int = 0
@@ -48,7 +48,6 @@ struct StitchEditorView: View {
     @State var toastMessage: String?
     @State var toastIsError = false
     @State var toastSystemImage: String?
-    @State var didShowDrawHintInSession = false
     @State var redactController = EditorRedactController()
 
     init(
@@ -84,7 +83,6 @@ struct StitchEditorView: View {
                 onImagesChanged: handleImagesChanged, onStitchingFinished: handleStitchingFinished,
                 onRecordUndo: recordUndoIfNeeded,
                 onAutoRedactContextChanged: {
-                    showDrawHintIfNeeded()
                     if mode == .edit, editTab == .markup, activeMarkupTool == .redact, markup.redactMode == .auto {
                         runAutoRedactScan(force: false)
                     }

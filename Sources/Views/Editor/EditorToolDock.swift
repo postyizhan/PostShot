@@ -123,7 +123,7 @@ struct CropSubSelectorPill: View {
 
 /// Secondary bottom-zone selector pill for Markup mode (`打码 | 文字 | 画笔`).
 struct MarkupSubSelectorPill: View {
-    @Binding var activeTool: EditorTool?
+    @Binding var activeTool: EditorTool
 
     var body: some View {
         HStack(spacing: 4) {
@@ -131,7 +131,7 @@ struct MarkupSubSelectorPill: View {
                 let isSelected = activeTool == tool
                 Button {
                     withAnimation(AppleMotion.snappy) {
-                        activeTool = isSelected ? nil : tool
+                        activeTool = tool
                     }
                 } label: {
                     HStack(spacing: 4) {
@@ -240,18 +240,16 @@ struct EditorCropOptionsDock: View {
 
 /// Single-row floating Liquid Glass contextual sub-panel for the active markup tool.
 struct EditorMarkupDock: View {
-    @Binding var activeTool: EditorTool?
+    @Binding var activeTool: EditorTool
     @Binding var markup: EditorMarkupState
     var isScanningRedact: Bool = false
     var onAddTextSticker: () -> Void
     var onRescanAutoRedact: (() -> Void)? = nil
 
     var body: some View {
-        if let activeTool {
-            DockAdaptiveGlassContainer { contextualSubBar(for: activeTool) }
-                .padding(.horizontal, 12)
-                .appleAnimation(AppleMotion.snappy, value: activeTool)
-        }
+        DockAdaptiveGlassContainer { contextualSubBar(for: activeTool) }
+            .padding(.horizontal, 12)
+            .appleAnimation(AppleMotion.snappy, value: activeTool)
     }
 
     @ViewBuilder
@@ -284,7 +282,7 @@ struct EditorEditBottomDock: View {
     var model: StitchViewModel
     @Binding var editTab: EditorPrimaryTab
     @Binding var cropTab: CropAdjustTab
-    @Binding var activeMarkupTool: EditorTool?
+    @Binding var activeMarkupTool: EditorTool
     @Binding var beautifyMode: BeautifyPresetMode
     @Binding var markup: EditorMarkupState
     var isScanningRedact: Bool = false
@@ -317,16 +315,14 @@ struct EditorEditBottomDock: View {
             EditorCropOptionsDock(cropTab: cropTab, model: model)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         case .markup:
-            if activeMarkupTool != nil {
-                EditorMarkupDock(
-                    activeTool: $activeMarkupTool,
-                    markup: $markup,
-                    isScanningRedact: isScanningRedact,
-                    onAddTextSticker: onAddTextSticker,
-                    onRescanAutoRedact: onRescanAutoRedact
-                )
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+            EditorMarkupDock(
+                activeTool: $activeMarkupTool,
+                markup: $markup,
+                isScanningRedact: isScanningRedact,
+                onAddTextSticker: onAddTextSticker,
+                onRescanAutoRedact: onRescanAutoRedact
+            )
+            .transition(.move(edge: .bottom).combined(with: .opacity))
         case .beautify:
             if beautifyMode == .custom {
                 EditorBeautifyDock(markup: $markup)

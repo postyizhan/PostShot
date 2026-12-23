@@ -234,6 +234,7 @@ private extension EditorMarkupOverlay {
 private struct AutoRedactCandidateBoxView: View {
     @Binding var region: AutoRedactRegion
     let canvasSize: CGSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let r = region.normalizedRect
@@ -242,41 +243,60 @@ private struct AutoRedactCandidateBoxView: View {
         let centerX = (r.minX + r.width * 0.5) * canvasSize.width
         let centerY = (r.minY + r.height * 0.5) * canvasSize.height
         let radius = max(3, min(boxW, boxH) * 0.14)
+        let nearTopEdge = r.minY * canvasSize.height < 14
 
         Button {
-            region.isEnabled.toggle()
+            withAnimation(AppleMotion.animation(AppleMotion.snappy, reduceMotion: reduceMotion)) {
+                region.isEnabled.toggle()
+            }
         } label: {
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .strokeBorder(
                         region.isEnabled ? Color.accentColor : Color.secondary.opacity(0.65),
                         style: region.isEnabled
-                            ? StrokeStyle(lineWidth: 1.6)
+                            ? StrokeStyle(lineWidth: 1.5)
                             : StrokeStyle(lineWidth: 1.2, dash: [4, 3])
                     )
                     .frame(width: boxW, height: boxH)
 
-                Text(region.category.title)
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(region.isEnabled ? .white : .secondary)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1.5)
-                    .background(
-                        region.isEnabled ? Color.accentColor : Color(.systemBackground).opacity(0.85),
-                        in: Capsule()
-                    )
-                    .overlay(
-                        Capsule().strokeBorder(region.isEnabled ? .clear : Color.secondary.opacity(0.45), lineWidth: 0.75)
-                    )
-                    .offset(x: 2, y: -10)
+                categoryPill
+                    .offset(x: 2, y: nearTopEdge ? 2 : -11)
             }
             .frame(width: max(36, boxW), height: max(36, boxH))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AppleTactileButtonStyle())
+        .sensoryFeedback(.selection, trigger: region.isEnabled)
         .position(x: centerX, y: centerY)
         .accessibilityLabel("\(region.category.title)敏感区域")
         .accessibilityValue(region.isEnabled ? "已打码" : "未打码")
+    }
+
+    private var categoryPill: some View {
+        HStack(spacing: 2.5) {
+            if !region.isEnabled {
+                Image(systemName: "plus")
+                    .font(.system(size: 7.5, weight: .bold))
+            }
+            Text(region.category.title)
+                .font(.system(size: 9, weight: .semibold))
+                .lineLimit(1)
+            if region.isEnabled {
+                Image(systemName: "xmark")
+                    .font(.system(size: 7.5, weight: .bold))
+            }
+        }
+        .foregroundStyle(region.isEnabled ? Color.white : Color.secondary)
+        .padding(.horizontal, 5)
+        .padding(.vertical, 2)
+        .background(
+            region.isEnabled ? Color.accentColor : Color(.systemBackground).opacity(0.88),
+            in: Capsule()
+        )
+        .overlay(
+            Capsule().strokeBorder(region.isEnabled ? Color.clear : Color.secondary.opacity(0.45), lineWidth: 0.75)
+        )
     }
 }
 
