@@ -13,28 +13,71 @@ final class AutoStitchViewModel {
         case idle
         case loading
         case denied
+        case failed(String)
         case empty
         case loaded([ScreenshotGrouping.ScreenshotSession])
     }
 
-    private(set) var state: DiscoveryState = .idle
+    private(set) var state: DiscoveryState = .idle {
+        didSet {
+            if case .loaded(let sessions) = state {
+                daySections = SessionDaySection.grouped(from: sessions)
+            } else {
+                daySections = []
+            }
+        }
+    }
+    private(set) var daySections: [SessionDaySection] = []
     var isPreparingSession = false
     var isShowingError = false
     private(set) var errorMessage: String?
 
+    @ObservationIgnored private var discoverTask: Task<Void, Never>?
+    @ObservationIgnored private var discoverGeneration: UInt64 = 0
+
     func discover() async {
-        if case .loaded = state { } else { state = .loading }
+        discoverTask?.cancel()
+        discoverGeneration &+= 1
+        let generation = discoverGeneration
+        if case .loaded = state {
+            // Keep existing gallery visible during refresh.
+        } else {
+            state = .loading
+        }
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.runDiscovery(generation: generation)
+        }
+        discoverTask = task
+        await task.value
+    }
+
+    private func runDiscovery(generation: UInt64) async {
+        defer {
+            if generation == discoverGeneration {
+                discoverTask = nil
+            }
+        }
         do {
             let metas = try await ScreenshotLibrary.fetchScreenshotMetas()
+            guard generation == discoverGeneration, !Task.isCancelled else { return }
             let sessions = ScreenshotGrouping.group(metas)
             state = sessions.isEmpty ? .empty : .loaded(sessions)
-        } catch {
+        } catch is CancellationError {
+            return
+        } catch ScreenshotLibrary.LibraryError.authorizationDenied {
+            guard generation == discoverGeneration, !Task.isCancelled else { return }
             state = .denied
+        } catch {
+            guard generation == discoverGeneration, !Task.isCancelled else { return }
+            let message = error.localizedDescription
+            state = .failed(message.isEmpty ? "无法读取相册截图，请稍后重试。" : message)
         }
     }
 
     /// Loads a session's full-resolution frames and returns a model seeded for review and stitch.
     func makeStitchModel(for session: ScreenshotGrouping.ScreenshotSession) async -> StitchViewModel? {
+        guard !isPreparingSession else { return nil }
         isPreparingSession = true
         defer { isPreparingSession = false }
 

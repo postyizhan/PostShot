@@ -47,6 +47,14 @@ final class CaptureSessionLoader {
         }
     }
 
+    /// Releases the cached view model when the editor is closed and idle so full-resolution
+    /// frames do not sit in memory. Re-entering the editor reloads from disk on demand.
+    func releasePreparedModel() {
+        guard !isProcessing else { return }
+        preparedModel = nil
+        preparedToken = nil
+    }
+
     func discard() {
         task?.cancel()
         task = nil

@@ -31,8 +31,40 @@ struct VisualCropCanvasView: View {
     @State private var isDraggingCrop = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private static let defaultMaxCrop: Float = 0.30
+
     private var effectiveTopCrop: Float { model.effectiveOutputTopCrop }
     private var effectiveBottomCrop: Float { model.effectiveOutputBottomCrop }
+    private var maxTopCrop: Float { Self.maxTopCropFraction(chain: model.cachedChain) }
+    private var maxBottomCrop: Float { Self.maxBottomCropFraction(chain: model.cachedChain) }
+    private var edgeImageIDs: [UUID?] { [model.images.first?.id, model.images.last?.id] }
+
+    /// Maximum top crop fraction the drag handle should allow given the locked `ResolvedChain`.
+    static func maxTopCropFraction(chain: StitchGraphResolver.ResolvedChain?) -> Float {
+        maxAchievableCropFraction(chain: chain, isTop: true)
+    }
+
+    /// Maximum bottom crop fraction the drag handle should allow given the locked `ResolvedChain`.
+    static func maxBottomCropFraction(chain: StitchGraphResolver.ResolvedChain?) -> Float {
+        maxAchievableCropFraction(chain: chain, isTop: false)
+    }
+
+    private static func maxAchievableCropFraction(chain: StitchGraphResolver.ResolvedChain?, isTop: Bool) -> Float {
+        guard let chain, chain.baseSegments.count >= 2 else { return defaultMaxCrop }
+        let rawImage = isTop ? chain.firstRawImage : chain.lastRawImage
+        guard let raw = rawImage, raw.height > 0 else { return defaultMaxCrop }
+        let alignOpposite = isTop ? chain.alignmentBottomCrop : chain.alignmentTopCrop
+        let oppositeCrop = alignOpposite.isFinite ? max(0, min(alignOpposite, 0.49)) : 0
+        let overlap = isTop ? chain.baseSegments[1].overlap : chain.baseSegments[chain.baseSegments.count - 1].overlap
+        let minCanonicalHeight = max(1, overlap + 4)
+        let width = chain.canonicalWidth > 0 ? chain.canonicalWidth : (chain.baseSegments.first?.image.width ?? 0)
+        let minRawHeight = (raw.width > 0 && width > 0 && raw.width != width)
+            ? Int((Float(minCanonicalHeight) * Float(raw.width) / Float(width)).rounded(.up))
+            : minCanonicalHeight
+        let oppositePixels = Int((Float(raw.height) * oppositeCrop).rounded(.down))
+        let maxFraction = Float(max(0, raw.height - oppositePixels - minRawHeight)) / Float(raw.height)
+        return min(defaultMaxCrop, max(0, maxFraction))
+    }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -53,7 +85,7 @@ struct VisualCropCanvasView: View {
             }
         }
         .appleAnimation(AppleMotion.smooth, value: cropTab)
-        .task(id: model.images.map(\.id)) { await buildDisplayThumbnails() }
+        .task(id: edgeImageIDs) { await buildDisplayThumbnails() }
     }
 
     private var cropStageContainer: some View {
@@ -68,22 +100,34 @@ struct VisualCropCanvasView: View {
         switch cropTab {
         case .top:
             if let first = model.images.first {
-                cropEdgeView(item: first, edge: .top, effectiveFraction: effectiveTopCrop, hapticsEnabled: hapticsEnabled, onBeginDrag: {
-                    onBeginCropDrag()
-                    let start = effectiveTopCrop
-                    if model.headerMode != .none { model.topCropFraction = start; model.headerMode = .none }
-                }, onUpdateFraction: { model.topCropFraction = $0 }, onEndDrag: onEndCropDrag)
+                cropEdgeView(
+                    item: first, edge: .top, effectiveFraction: effectiveTopCrop, maxCrop: maxTopCrop,
+                    onBeginDrag: {
+                        onBeginCropDrag()
+                        if model.headerMode != .none {
+                            model.topCropFraction = effectiveTopCrop
+                            model.headerMode = .none
+                        }
+                    },
+                    onUpdateFraction: { model.topCropFraction = $0 }
+                )
                 .id(CropAdjustTab.top)
                 .offset(y: reduceMotion ? 0 : 6)
                 .transition(cropFocusTransition(edge: .top))
             } else { emptyState }
         case .bottom:
             if let last = model.images.last {
-                cropEdgeView(item: last, edge: .bottom, effectiveFraction: effectiveBottomCrop, hapticsEnabled: hapticsEnabled, onBeginDrag: {
-                    onBeginCropDrag()
-                    let start = effectiveBottomCrop
-                    if model.keepFooter { model.bottomCropFraction = start; model.keepFooter = false }
-                }, onUpdateFraction: { model.bottomCropFraction = $0 }, onEndDrag: onEndCropDrag)
+                cropEdgeView(
+                    item: last, edge: .bottom, effectiveFraction: effectiveBottomCrop, maxCrop: maxBottomCrop,
+                    onBeginDrag: {
+                        onBeginCropDrag()
+                        if model.keepFooter {
+                            model.bottomCropFraction = effectiveBottomCrop
+                            model.keepFooter = false
+                        }
+                    },
+                    onUpdateFraction: { model.bottomCropFraction = $0 }
+                )
                 .id(CropAdjustTab.bottom)
                 .offset(y: reduceMotion ? 0 : -6)
                 .transition(cropFocusTransition(edge: .bottom))
@@ -100,35 +144,25 @@ struct VisualCropCanvasView: View {
 
     private func cropEdgeView(
         item: SelectedImage, edge: SingleEdgeCropOverlay.Edge,
-        effectiveFraction: Float, hapticsEnabled: Bool,
-        onBeginDrag: @escaping () -> Void,
-        onUpdateFraction: @escaping (Float) -> Void,
-        onEndDrag: @escaping () -> Void
+        effectiveFraction: Float, maxCrop: Float,
+        onBeginDrag: @escaping () -> Void, onUpdateFraction: @escaping (Float) -> Void
     ) -> some View {
         VStack(spacing: 10) {
             Text("拖动裁切线调整范围").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-            cropCard(item: item, edge: edge, effectiveFraction: effectiveFraction, hapticsEnabled: hapticsEnabled,
-                     onBeginDrag: onBeginDrag, onUpdateFraction: onUpdateFraction, onEndDrag: onEndDrag)
+            Image(uiImage: displayThumbs[item.id] ?? UIImage(cgImage: item.cgImage))
+                .resizable().aspectRatio(contentMode: .fit)
+                .overlay { CropMaskLayer(edge: edge, effectiveFraction: effectiveFraction, isDragging: isDraggingCrop) }
+                .editorCanvasBeautify(markup)
+                .overlay {
+                    SingleEdgeCropOverlay(
+                        edge: edge, effectiveFraction: effectiveFraction, maxCrop: maxCrop,
+                        hapticsEnabled: hapticsEnabled, isDragging: $isDraggingCrop,
+                        onBeginDrag: onBeginDrag, onUpdateFraction: onUpdateFraction, onEndDrag: onEndCropDrag
+                    )
+                }
+                .padding(.horizontal, 24)
                 .frame(maxHeight: .infinity)
         }
-    }
-
-    private func cropCard(
-        item: SelectedImage, edge: SingleEdgeCropOverlay.Edge, effectiveFraction: Float, hapticsEnabled: Bool,
-        onBeginDrag: @escaping () -> Void,
-        onUpdateFraction: @escaping (Float) -> Void,
-        onEndDrag: @escaping () -> Void
-    ) -> some View {
-        Image(uiImage: displayThumbs[item.id] ?? UIImage(cgImage: item.cgImage))
-            .resizable().aspectRatio(contentMode: .fit)
-            .overlay { CropMaskLayer(edge: edge, effectiveFraction: effectiveFraction, isDragging: isDraggingCrop) }
-            .editorCanvasBeautify(markup)
-            .overlay {
-                SingleEdgeCropOverlay(edge: edge, effectiveFraction: effectiveFraction, hapticsEnabled: hapticsEnabled,
-                                      isDragging: $isDraggingCrop, onBeginDrag: onBeginDrag,
-                                      onUpdateFraction: onUpdateFraction, onEndDrag: onEndDrag)
-            }
-            .padding(.horizontal, 24)
     }
 
     private var emptyState: some View {
@@ -137,9 +171,15 @@ struct VisualCropCanvasView: View {
     }
 
     private func buildDisplayThumbnails() async {
-        let snapshot = model.images
+        var edgeItems: [SelectedImage] = []
+        if let first = model.images.first { edgeItems.append(first) }
+        if let last = model.images.last, last.id != model.images.first?.id { edgeItems.append(last) }
+        guard !edgeItems.isEmpty else {
+            displayThumbs = [:]
+            return
+        }
         displayThumbs = await Task.detached(priority: .userInitiated) {
-            Dictionary(uniqueKeysWithValues: snapshot.map { ($0.id, Self.downscaleForCanvas($0.cgImage, maxWidth: 900)) })
+            Dictionary(uniqueKeysWithValues: edgeItems.map { ($0.id, Self.downscaleForCanvas($0.cgImage, maxWidth: 900)) })
         }.value
     }
 
@@ -183,6 +223,7 @@ private struct SingleEdgeCropOverlay: View {
 
     let edge: Edge
     let effectiveFraction: Float
+    let maxCrop: Float
     let hapticsEnabled: Bool
     @Binding var isDragging: Bool
     let onBeginDrag: () -> Void
@@ -191,7 +232,6 @@ private struct SingleEdgeCropOverlay: View {
 
     @State private var dragStartValue: Float?
     @State private var lastTickPercent: Int = -1
-    private let maxCrop: Float = 0.30
     private let selectionHaptic = UISelectionFeedbackGenerator()
 
     var body: some View {
@@ -236,7 +276,8 @@ private struct SingleEdgeCropOverlay: View {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
                 if !isDragging {
-                    dragStartValue = effectiveFraction; isDragging = true
+                    dragStartValue = effectiveFraction
+                    isDragging = true
                     onBeginDrag()
                     if hapticsEnabled { selectionHaptic.prepare() }
                 }

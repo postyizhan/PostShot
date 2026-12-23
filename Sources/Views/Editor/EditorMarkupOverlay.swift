@@ -10,11 +10,17 @@ struct EditorMarkupOverlay: View {
     var blurPreviewImage: UIImage? = nil
     @Binding var markup: EditorMarkupState
     var onTapSticker: ((TextSticker) -> Void)? = nil
+    var onStrokeCommitted: (() -> Void)? = nil
+    var onStickerCommitted: (() -> Void)? = nil
 
     @State private var activeStroke: MarkupStroke?
 
     private var isDrawingToolActive: Bool {
         isInteractive && (activeTool == .draw || (activeTool == .redact && markup.redactMode == .manual))
+    }
+
+    private var isStickerInteractive: Bool {
+        isInteractive && activeTool != .draw && activeTool != .redact
     }
 
     private var showAutoRedactCandidates: Bool {
@@ -32,6 +38,7 @@ struct EditorMarkupOverlay: View {
                     onEnded: {
                         if let finished = activeStroke, !finished.points.isEmpty {
                             markup.appendStroke(finished)
+                            onStrokeCommitted?()
                         }
                         activeStroke = nil
                     },
@@ -46,9 +53,13 @@ struct EditorMarkupOverlay: View {
                     DraggableStickerView(
                         sticker: $sticker,
                         canvasSize: geo.size,
-                        isInteractive: isInteractive,
+                        isInteractive: isStickerInteractive,
                         onTap: { onTapSticker?(sticker) },
-                        onDelete: { markup.stickers.removeAll { $0.id == sticker.id } }
+                        onDelete: {
+                            markup.stickers.removeAll { $0.id == sticker.id }
+                            onStickerCommitted?()
+                        },
+                        onDragCommitted: onStickerCommitted
                     )
                 }
             }
@@ -136,9 +147,12 @@ private extension EditorMarkupOverlay {
             return
         }
         switch stroke.brushStyle {
-        case .pen, .highlighter: drawFreehand(pts, start: first, lineWidth: lineWidth, stroke: stroke, in: &context)
-        case .arrow: drawArrow(pts, start: first, lineWidth: lineWidth, stroke: stroke, in: &context)
-        case .rect: drawRect(pts, start: first, lineWidth: lineWidth, stroke: stroke, in: &context)
+        case .pen, .highlighter:
+            drawFreehand(pts, start: first, lineWidth: lineWidth, stroke: stroke, in: &context)
+        case .arrow:
+            drawArrow(pts, start: first, lineWidth: lineWidth, stroke: stroke, in: &context)
+        case .rect:
+            drawRect(pts, start: first, lineWidth: lineWidth, stroke: stroke, in: &context)
         }
     }
 
@@ -216,8 +230,11 @@ private extension EditorMarkupOverlay {
     ) {
         var path = Path()
         path.move(to: start)
-        if points.count == 1 { path.addLine(to: CGPoint(x: start.x + 0.5, y: start.y + 0.5)) }
-        else { for point in points.dropFirst() { path.addLine(to: point) } }
+        if points.count == 1 {
+            path.addLine(to: CGPoint(x: start.x + 0.5, y: start.y + 0.5))
+        } else {
+            for point in points.dropFirst() { path.addLine(to: point) }
+        }
         let style = StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
         context.stroke(path, with: .color(stroke.color.opacity(stroke.opacity)), style: style)
     }
@@ -227,9 +244,11 @@ private extension EditorMarkupOverlay {
     ) {
         let end = points.last ?? start
         var path = Path()
-        path.move(to: start); path.addLine(to: end)
+        path.move(to: start)
+        path.addLine(to: end)
         let angle = atan2(end.y - start.y, end.x - start.x)
-        let head = max(12, lineWidth * 3), spread: CGFloat = .pi / 6
+        let head = max(12, lineWidth * 3)
+        let spread: CGFloat = .pi / 6
         path.move(to: CGPoint(x: end.x - head * cos(angle - spread), y: end.y - head * sin(angle - spread)))
         path.addLine(to: end)
         path.addLine(to: CGPoint(x: end.x - head * cos(angle + spread), y: end.y - head * sin(angle + spread)))
@@ -242,11 +261,17 @@ private extension EditorMarkupOverlay {
     ) {
         let end = points.last ?? start
         let rect = CGRect(
-            x: min(start.x, end.x), y: min(start.y, end.y),
-            width: max(2, abs(end.x - start.x)), height: max(2, abs(end.y - start.y))
+            x: min(start.x, end.x),
+            y: min(start.y, end.y),
+            width: max(2, abs(end.x - start.x)),
+            height: max(2, abs(end.y - start.y))
         )
         let style = StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
-        context.stroke(Path(roundedRect: rect, cornerRadius: 4), with: .color(stroke.color.opacity(stroke.opacity)), style: style)
+        context.stroke(
+            Path(roundedRect: rect, cornerRadius: 4),
+            with: .color(stroke.color.opacity(stroke.opacity)),
+            style: style
+        )
     }
 }
 
@@ -318,75 +343,5 @@ private struct AutoRedactCandidateBoxView: View {
         .overlay(
             Capsule().strokeBorder(region.isEnabled ? Color.clear : Color.secondary.opacity(0.45), lineWidth: 0.75)
         )
-    }
-}
-
-private struct DraggableStickerView: View {
-    @Binding var sticker: TextSticker
-    let canvasSize: CGSize
-    let isInteractive: Bool
-    let onTap: () -> Void
-    let onDelete: () -> Void
-
-    @GestureState private var dragTranslation: CGSize = .zero
-
-    var body: some View {
-        let w = max(1, canvasSize.width), h = max(1, canvasSize.height)
-        let fontSize = max(11, sticker.fontSizeFraction * w)
-        let displayPos = TextSticker.clampedPosition(
-            from: sticker.position,
-            translation: dragTranslation,
-            canvasSize: canvasSize
-        )
-        return HStack(spacing: 6) {
-            Text(sticker.text)
-                .font(.system(size: fontSize, weight: .semibold))
-                .foregroundStyle(sticker.color)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    if isInteractive { onTap() }
-                }
-            if isInteractive {
-                Button(action: onDelete) {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: max(12, fontSize * 0.85), weight: .semibold))
-                        .foregroundStyle(sticker.hasBackground ? sticker.color.opacity(0.85) : Color.primary.opacity(0.75))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("删除文字贴纸")
-            }
-        }
-        .padding(.horizontal, sticker.hasBackground ? 12 : 6)
-        .padding(.vertical, sticker.hasBackground ? 7 : 4)
-        .background(stickerBackground)
-        .shadow(color: Color.black.opacity(0.35), radius: 6, y: 2)
-        .position(CGPoint(x: displayPos.x * w, y: displayPos.y * h))
-        .allowsHitTesting(isInteractive)
-        .highPriorityGesture(
-            DragGesture(coordinateSpace: .named("EditorMarkupOverlaySpace"))
-                .updating($dragTranslation) { value, state, _ in
-                    state = value.translation
-                }
-                .onEnded { value in
-                    let finalPos = TextSticker.clampedPosition(
-                        from: sticker.position,
-                        translation: value.translation,
-                        canvasSize: canvasSize
-                    )
-                    if finalPos != sticker.position {
-                        sticker.position = finalPos
-                    }
-                },
-            including: isInteractive ? .all : .none
-        )
-    }
-
-    @ViewBuilder
-    private var stickerBackground: some View {
-        if sticker.hasBackground {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.black.opacity(0.68))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.2), lineWidth: 1))
-        }
     }
 }

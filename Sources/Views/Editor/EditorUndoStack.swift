@@ -43,6 +43,12 @@ struct EditorUndoStack {
         cursor = snapshots.count - 1
     }
 
+    /// Replaces the current cursor snapshot in place (e.g. after coordinate remapping).
+    mutating func replaceCurrent(with snapshot: EditorStateSnapshot) {
+        guard cursor >= 0, snapshots.indices.contains(cursor) else { return }
+        snapshots[cursor] = snapshot
+    }
+
     /// Steps backward one snapshot and returns it, or `nil` if already at the baseline.
     mutating func undo() -> EditorStateSnapshot? {
         guard canUndo else { return nil }
@@ -82,28 +88,36 @@ struct EditorObserverModifier: ViewModifier {
     let cropTab: CropAdjustTab
     let activeMarkupTool: EditorTool
     var model: StitchViewModel
-    let markup: EditorMarkupState
     let onEditModeChanged: (Bool) -> Void
     let onCropDirtyCheck: () -> Void
     let onResultChanged: (UUID?) -> Void
     let onImagesChanged: () -> Void
     let onStitchingFinished: (Bool) -> Void
+    let onMarkupRemapped: () -> Void
     let onRecordUndo: () -> Void
     let onAutoRedactContextChanged: () -> Void
 
     func body(content: Content) -> some View {
         let withSession = applySessionObservers(content)
         let withMarkup = applyMarkupObservers(withSession)
-        return applyModelUndoObservers(withMarkup)
+        return applyModelObservers(withMarkup)
     }
 
     private func applySessionObservers<V: View>(_ content: V) -> some View {
         content
-            .onChange(of: isEditMode) { _, value in onEditModeChanged(value); onAutoRedactContextChanged() }
-            .onChange(of: editTab) { _, value in if value != .crop { onCropDirtyCheck() }; onAutoRedactContextChanged() }
-            .onChange(of: cropTab) { _, value in if value == .segments { onCropDirtyCheck() } }
+            .onChange(of: isEditMode) { _, value in
+                onEditModeChanged(value)
+                onAutoRedactContextChanged()
+            }
+            .onChange(of: editTab) { _, value in
+                if value != .crop { onCropDirtyCheck() }
+                onAutoRedactContextChanged()
+            }
+            .onChange(of: cropTab) { _, value in
+                if value == .segments { onCropDirtyCheck() }
+            }
             .onChange(of: activeMarkupTool) { onAutoRedactContextChanged() }
-            .onChange(of: markup.redactMode) { onAutoRedactContextChanged() }
+            .onChange(of: model.markup.redactMode) { onAutoRedactContextChanged() }
             .onChange(of: model.result?.id) { _, value in onResultChanged(value) }
             .onChange(of: model.images.map(\.id)) { onImagesChanged() }
             .onChange(of: model.isStitching) { _, value in onStitchingFinished(value) }
@@ -111,19 +125,18 @@ struct EditorObserverModifier: ViewModifier {
 
     private func applyMarkupObservers<V: View>(_ content: V) -> some View {
         content
-            .onChange(of: markup.strokes) { onRecordUndo() }
-            .onChange(of: markup.stickers) { onRecordUndo() }
-            .onChange(of: markup.autoRedactRegions) { onRecordUndo() }
-            .onChange(of: markup.autoRedactStyle) { onRecordUndo() }
-            .onChange(of: markup.beautifyCornerRadius) { onRecordUndo() }
-            .onChange(of: markup.beautifyShadow) { onRecordUndo() }
-            .onChange(of: markup.beautifyFrame) { onRecordUndo() }
-            .onChange(of: markup.beautifyBackground) { onRecordUndo() }
+            .onChange(of: model.markup.autoRedactStyle) { onRecordUndo() }
+            .onChange(of: model.markup.beautifyCornerRadius) { onRecordUndo() }
+            .onChange(of: model.markup.beautifyShadow) { onRecordUndo() }
+            .onChange(of: model.markup.beautifyFrame) { onRecordUndo() }
+            .onChange(of: model.markup.beautifyBackground) { onRecordUndo() }
+            .onChange(of: model.markup.autoRedactRegions.map(\.isEnabled)) { onRecordUndo() }
     }
 
-    private func applyModelUndoObservers<V: View>(_ content: V) -> some View {
+    private func applyModelObservers<V: View>(_ content: V) -> some View {
         content
             .onChange(of: model.headerMode) { onRecordUndo() }
             .onChange(of: model.keepFooter) { onRecordUndo() }
+            .onChange(of: model.markupRemapGeneration) { onMarkupRemapped() }
     }
 }

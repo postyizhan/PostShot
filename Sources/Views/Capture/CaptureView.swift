@@ -19,6 +19,8 @@ struct CaptureView: View {
     @State private var showDiscardConfirm = false
     @State private var previewItem: CapturePreviewItem?
     @State private var lastAutoOpenedToken = 0
+    @State private var shouldResetServerOnClose = false
+    @State private var useCardZoomTransition = false
     @Namespace private var captureZoomNamespace
 
     private var extensionBundleID: String {
@@ -33,56 +35,72 @@ struct CaptureView: View {
 
     var body: some View {
         NavigationStack {
-            studioContent
-                .background(Color(.systemGroupedBackground).ignoresSafeArea())
-                .navigationTitle("录制")
-                .toolbar { settingsToolbarItem }
-                .navigationDestination(isPresented: $showEditor) { editorDestination }
-                .navigationDestination(isPresented: $showDiagnostics) {
-                    RecordingDiagnosticsView()
-                        .environment(server)
-                        .environment(keepAlive)
-                }
-                .sheet(isPresented: $showSettings) {
-                    SettingsView()
-                        .environment(settings)
-                        .environment(server)
-                        .environment(keepAlive)
-                }
-                .sheet(isPresented: $showPolicySheet) { CapturePolicySheet(server: server) }
-                .sheet(item: $previewItem) { item in
-                    let sheet = CaptureFramePreviewSheet(
-                        initialIndex: item.index, previews: server.previews, frameStore: server.frameStore
-                    )
-                    if let previewID = server.previews.indices.contains(item.index) ? server.previews[item.index].id : nil {
-                        sheet.navigationTransition(.zoom(sourceID: previewID, in: captureZoomNamespace))
-                    } else {
-                        sheet
-                    }
-                }
-                .alert("无法整理录制内容", isPresented: loaderErrorBinding) {
-                    Button("好", role: .cancel) {}
-                } message: {
-                    Text(loader.errorMessage ?? "")
-                }
+            configuredStudioStack
         }
         .onChange(of: server.recordingSessionToken) { maybeAutoOpenEditor() }
         .onChange(of: scenePhase) { maybeAutoOpenEditor() }
         .onChange(of: state.isBroadcastActive) { _, active in if active { loader.discard() } }
-        .onChange(of: showEditor) { _, open in
-            if !open, server.frameCount == 0 { loader.discard() }
+        .onChange(of: showEditor) { _, open in handleEditorVisibilityChange(isOpen: open) }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            if !showEditor { loader.releasePreparedModel() }
         }
-        .sensoryFeedback(trigger: server.capturePhase) { _, newPhase in
-            guard settings.hapticsEnabled else { return nil }
-            switch newPhase {
-            case .starting: return .impact(weight: .light)
-            case .recording: return .impact(weight: .medium)
-            case .finished: return .success
-            case .error: return .error
-            default: return nil
-            }
-        }
+        .sensoryFeedback(trigger: server.capturePhase) { _, newPhase in phaseHaptic(for: newPhase) }
         .onAppear(perform: maybeAutoOpenEditor)
+    }
+
+    private var configuredStudioStack: some View {
+        studioContent
+            .background(Color(.systemGroupedBackground).ignoresSafeArea())
+            .navigationTitle("录制")
+            .toolbar { settingsToolbarItem }
+            .navigationDestination(isPresented: $showEditor) { editorDestination }
+            .navigationDestination(isPresented: $showDiagnostics) { diagnosticsDestination }
+            .sheet(isPresented: $showSettings) { settingsSheet }
+            .sheet(isPresented: $showPolicySheet) { CapturePolicySheet(server: server) }
+            .sheet(item: $previewItem) { previewSheet(for: $0) }
+            .alert("无法整理录制内容", isPresented: loaderErrorBinding) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(loader.errorMessage ?? "")
+            }
+    }
+
+    private var diagnosticsDestination: some View {
+        RecordingDiagnosticsView()
+            .environment(server)
+            .environment(keepAlive)
+    }
+
+    private var settingsSheet: some View {
+        SettingsView()
+            .environment(settings)
+            .environment(server)
+            .environment(keepAlive)
+    }
+
+    @ViewBuilder
+    private func previewSheet(for item: CapturePreviewItem) -> some View {
+        let sheet = CaptureFramePreviewSheet(
+            initialIndex: item.index,
+            previews: server.previews,
+            frameStore: server.frameStore
+        )
+        if server.previews.indices.contains(item.index) {
+            sheet.navigationTransition(.zoom(sourceID: server.previews[item.index].id, in: captureZoomNamespace))
+        } else {
+            sheet
+        }
+    }
+
+    private func phaseHaptic(for newPhase: CapturePhase) -> SensoryFeedback? {
+        guard settings.hapticsEnabled else { return nil }
+        switch newPhase {
+        case .starting: return .impact(weight: .light)
+        case .recording: return .impact(weight: .medium)
+        case .finished: return .success
+        case .error: return .error
+        default: return nil
+        }
     }
 
     // MARK: - Layout
@@ -171,7 +189,7 @@ struct CaptureView: View {
                     zoomNamespace: captureZoomNamespace,
                     showDiscardConfirm: $showDiscardConfirm,
                     onPreview: { previewItem = CapturePreviewItem(index: $0) },
-                    onContinue: openEditor,
+                    onContinue: { openEditor(useCardZoom: true) },
                     onDiscard: requestDiscard,
                     onConfirmDiscard: discardRecording
                 )
@@ -214,7 +232,7 @@ struct CaptureView: View {
             .foregroundStyle(.primary)
             .symbolRenderingMode(.multicolor)
             if canContinue {
-                Button("仍继续编辑（\(server.frameCount) 帧）") { openEditor() }
+                Button("仍继续编辑（\(server.frameCount) 帧）") { openEditor(useCardZoom: false) }
                     .buttonStyle(ApplePrimaryButtonStyle())
                 HStack(spacing: 10) {
                     Button("查看诊断") { showDiagnostics = true }
@@ -239,14 +257,18 @@ struct CaptureView: View {
     @ViewBuilder
     private var editorDestination: some View {
         if let model = loader.preparedModel {
-            StitchEditorView(
+            let editor = StitchEditorView(
                 model: model,
                 allowReselectPicker: false,
                 onClose: { showEditor = false },
-                onExportSucceeded: { server.reset() }
+                onExportSucceeded: { shouldResetServerOnClose = true }
             )
             .environment(settings)
-            .navigationTransition(.zoom(sourceID: "last-recording", in: captureZoomNamespace))
+            if useCardZoomTransition {
+                editor.navigationTransition(.zoom(sourceID: "last-recording", in: captureZoomNamespace))
+            } else {
+                editor
+            }
         }
     }
 
@@ -259,8 +281,23 @@ struct CaptureView: View {
         )
     }
 
-    private func openEditor() {
+    private func handleEditorVisibilityChange(isOpen: Bool) {
+        guard !isOpen else { return }
+        useCardZoomTransition = false
+        if shouldResetServerOnClose {
+            shouldResetServerOnClose = false
+            loader.discard()
+            server.reset()
+        } else if server.frameCount == 0 {
+            loader.discard()
+        } else {
+            loader.releasePreparedModel()
+        }
+    }
+
+    private func openEditor(useCardZoom: Bool) {
         guard server.frameCount >= CaptureStudioState.minimumStitchFrames else { return }
+        useCardZoomTransition = useCardZoom
         loader.prepare(store: server.frameStore, token: server.recordingSessionToken) {
             showEditor = true
         }
@@ -275,6 +312,8 @@ struct CaptureView: View {
     }
 
     private func discardRecording() {
+        shouldResetServerOnClose = false
+        useCardZoomTransition = false
         loader.discard()
         server.reset()
     }
@@ -286,7 +325,7 @@ struct CaptureView: View {
               scenePhase == .active,
               !showEditor else { return }
         lastAutoOpenedToken = server.recordingSessionToken
-        openEditor()
+        openEditor(useCardZoom: false)
     }
 }
 

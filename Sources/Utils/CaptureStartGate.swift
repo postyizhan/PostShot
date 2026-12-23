@@ -164,11 +164,15 @@ final class CaptureStartGateBox: @unchecked Sendable {
     ) -> TimeInterval? {
         lock.lock()
         defer { lock.unlock() }
-        return gate.updateConfiguration(
+        let scheduled = gate.updateConfiguration(
             waitForAppSwitch: waitForAppSwitch,
             extraDelaySeconds: TimeInterval(extraDelaySeconds),
             at: now
         )
+        if waitForAppSwitch && hostForeground && gate.readyAt == nil {
+            stagedCountdownFrame = nil
+        }
+        return scheduled
     }
 
     func setHostForeground(_ isForeground: Bool, at now: TimeInterval) -> TimeInterval? {

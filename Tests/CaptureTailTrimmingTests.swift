@@ -155,6 +155,7 @@ final class CaptureTailTrimmingTests: XCTestCase {
         server.extraDelaySeconds = 0
 
         let started = server.gateBox.startBroadcast(at: clock.now)
+        server.frameStore.reset(sessionID: started.sessionID)
         server.handleEvent(.started(sessionID: started.sessionID, readyAt: started.readyAt))
         XCTAssertEqual(server.capturePhase, .recording)
 

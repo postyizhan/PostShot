@@ -25,14 +25,9 @@ struct ContentView: View {
     @Environment(AppRouteCoordinator.self) private var routeCoordinator
     @Environment(\.scenePhase) private var scenePhase
 
-    private let gridColumns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12),
-    ]
+    private let gridColumns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
 
-    init(selectedTab: Binding<Int> = .constant(0)) {
-        _selectedTab = selectedTab
-    }
+    init(selectedTab: Binding<Int> = .constant(0)) { _selectedTab = selectedTab }
 
     var body: some View {
         NavigationStack {
@@ -60,6 +55,9 @@ struct ContentView: View {
         } message: { Text($0) }
         .onChange(of: model.images) { _, imgs in if !imgs.isEmpty && !showManualEditor { showManualEditor = true } }
         .onChange(of: showAutoEditor) { _, shown in if !shown { preparedAutoModel = nil } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            if !showAutoEditor { preparedAutoModel = nil }
+        }
         .task {
             refreshPhotoStatusAndDiscoverIfAuthorized()
             if routeCoordinator.consumeIfMatching(.autoStitchLatest) { await handleAutoStitchShortcut() }
@@ -235,10 +233,12 @@ struct ContentView: View {
             }
         case .loading:
             loadingStateView
-        case .loaded(let sessions):
-            groupedGallery(sessions)
+        case .loaded:
+            groupedGallery(autoModel.daySections)
         case .empty:
             emptyStateView
+        case .failed(let message):
+            failedStateView(message: message)
         case .denied:
             if photoStatus == .denied || photoStatus == .restricted {
                 EmptyView()
@@ -289,12 +289,24 @@ struct ContentView: View {
         .padding(.top, 32)
     }
 
-    private func groupedGallery(_ sessions: [ScreenshotGrouping.ScreenshotSession]) -> some View {
-        let sections = SessionDaySection.grouped(from: sessions)
-        return LazyVStack(alignment: .leading, spacing: 22) {
-            ForEach(sections) { section in
-                sectionBlock(section)
+    private func failedStateView(message: String) -> some View {
+        ContentUnavailableView {
+            Label("截图扫描失败", systemImage: "exclamationmark.triangle")
+        } description: {
+            Text(message)
+        } actions: {
+            VStack(spacing: 8) {
+                Button("重试") { Task { await autoModel.discover() } }.buttonStyle(ApplePrimaryButtonStyle())
+                albumPickerButton(title: "从相册选图", isPrimary: false)
             }
+            .frame(maxWidth: 280)
+        }
+        .padding(.top, 32)
+    }
+
+    private func groupedGallery(_ sections: [SessionDaySection]) -> some View {
+        LazyVStack(alignment: .leading, spacing: 22) {
+            ForEach(sections) { sectionBlock($0) }
         }
     }
 
@@ -331,8 +343,7 @@ struct ContentView: View {
         ZStack {
             Color.black.opacity(0.22).ignoresSafeArea()
             ProgressView("正在载入这组截图…")
-                .padding(.horizontal, 22)
-                .padding(.vertical, 18)
+                .padding(.horizontal, 22).padding(.vertical, 18)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
     }
@@ -356,9 +367,7 @@ struct ContentView: View {
         PHPhotoLibrary.requestAuthorization(for: .readWrite) { status in
             DispatchQueue.main.async {
                 photoStatus = status
-                if status == .authorized || status == .limited {
-                    Task { await autoModel.discover() }
-                }
+                if status == .authorized || status == .limited { Task { await autoModel.discover() } }
             }
         }
     }

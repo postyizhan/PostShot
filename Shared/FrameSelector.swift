@@ -164,6 +164,42 @@ enum FrameSelector {
         sliceMeanAbsDiff(a, b, start: 0, count: min(a.count, b.count))
     }
 
+    /// Minimum mean-abs-diff across vertical shifts `0.5...maxShiftRows` inside the active middle
+    /// band (`topIgnoreFraction = bottomIgnoreFraction = 0.125`) of two square grayscale signatures,
+    /// evaluating both scroll directions.
+    static func minShiftedDiff(
+        _ a: [Float],
+        _ b: [Float],
+        maxShiftRows: Int,
+        signatureSize: Int = 64
+    ) -> Float {
+        guard signatureSize > 0, maxShiftRows >= 1 else { return .greatestFiniteMagnitude }
+        let startRow = signatureSize / 8
+        let rowCount = signatureSize - 2 * startRow
+        guard rowCount > maxShiftRows,
+              a.count == signatureSize * signatureSize,
+              b.count == signatureSize * signatureSize else {
+            return .greatestFiniteMagnitude
+        }
+        let down = minDirectedShiftedDiff(
+            movingUp: a,
+            reference: b,
+            startRow: startRow,
+            rowCount: rowCount,
+            width: signatureSize,
+            maxShift: maxShiftRows
+        )
+        let up = minDirectedShiftedDiff(
+            movingUp: b,
+            reference: a,
+            startRow: startRow,
+            rowCount: rowCount,
+            width: signatureSize,
+            maxShift: maxShiftRows
+        )
+        return min(down, up)
+    }
+
     private struct ActiveGrid {
         let rowWidth: Int
         let totalRows: Int
@@ -231,32 +267,15 @@ enum FrameSelector {
         grid: ActiveGrid,
         maxShift: Int
     ) -> (bestDiff: Float, boundaryDiff: Float) {
-        var best: Float = .greatestFiniteMagnitude
+        let best = minDirectedShiftedDiff(
+            movingUp: a,
+            reference: b,
+            startRow: grid.startRow,
+            rowCount: grid.rowCount,
+            width: grid.rowWidth,
+            maxShift: maxShift
+        )
         let w = grid.rowWidth
-        for s in 0...maxShift {
-            if s >= 1 {
-                let count = (grid.rowCount - s) * w
-                let aBase = grid.startRow * w
-                let bBase = (grid.startRow + s) * w
-                var sum: Float = 0
-                for i in 0..<count { sum += abs(a[aBase + i] - b[bBase + i]) }
-                best = min(best, sum / Float(count))
-            }
-            if s < maxShift {
-                let halfRows = grid.rowCount - s - 1
-                if halfRows > 0 {
-                    let count = halfRows * w
-                    let aBase = grid.startRow * w
-                    let bBase = (grid.startRow + s) * w
-                    var sum: Float = 0
-                    for i in 0..<count {
-                        let blended = 0.5 * (b[bBase + i] + b[bBase + w + i])
-                        sum += abs(a[aBase + i] - blended)
-                    }
-                    best = min(best, sum / Float(count))
-                }
-            }
-        }
         let guardShift = maxShift + 1
         let guardCount = (grid.rowCount - guardShift) * w
         let aBase = grid.startRow * w
@@ -264,6 +283,40 @@ enum FrameSelector {
         var guardSum: Float = 0
         for i in 0..<guardCount { guardSum += abs(a[aBase + i] - b[bBase + i]) }
         return (best, guardSum / Float(guardCount))
+    }
+
+    private static func minDirectedShiftedDiff(
+        movingUp a: [Float],
+        reference b: [Float],
+        startRow: Int,
+        rowCount: Int,
+        width: Int,
+        maxShift: Int
+    ) -> Float {
+        var best: Float = .greatestFiniteMagnitude
+        let aBase = startRow * width
+        for s in 0...maxShift {
+            let bBase = (startRow + s) * width
+            if s >= 1 {
+                let count = (rowCount - s) * width
+                var sum: Float = 0
+                for i in 0..<count { sum += abs(a[aBase + i] - b[bBase + i]) }
+                best = min(best, sum / Float(count))
+            }
+            if s < maxShift {
+                let halfRows = rowCount - s - 1
+                if halfRows > 0 {
+                    let count = halfRows * width
+                    var sum: Float = 0
+                    for i in 0..<count {
+                        let blended = 0.5 * (b[bBase + i] + b[bBase + width + i])
+                        sum += abs(a[aBase + i] - blended)
+                    }
+                    best = min(best, sum / Float(count))
+                }
+            }
+        }
+        return best
     }
 }
 

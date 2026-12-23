@@ -145,7 +145,7 @@ final class EditorMarkupAndSpanTests: XCTestCase {
     }
 
     func testMarkupAndBeautifyDirtyTrackingReflectsEditsAndUndo() {
-        let baseline = EditorMarkupState()
+        var baseline = EditorMarkupState()
         var state = baseline
         XCTAssertFalse(state.hasMarkupChanges(comparedTo: baseline))
         XCTAssertFalse(state.hasBeautifyChanges(comparedTo: baseline))
@@ -167,6 +167,9 @@ final class EditorMarkupAndSpanTests: XCTestCase {
         XCTAssertFalse(state.hasBeautifyChanges(comparedTo: baseline))
 
         state.beautifyBackground = .dark
+        XCTAssertFalse(state.hasBeautifyChanges(comparedTo: baseline))
+        state.beautifyShadow = true
+        baseline.beautifyShadow = true
         XCTAssertTrue(state.hasBeautifyChanges(comparedTo: baseline))
         state.beautifyBackground = .auto
         XCTAssertFalse(state.hasBeautifyChanges(comparedTo: baseline))

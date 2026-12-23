@@ -117,7 +117,7 @@ final class AppSettingsAndExportTests: XCTestCase {
 
         let fresh = AppSettings(defaults: ud)
         XCTAssertEqual(fresh.beautifyPreferences, .defaultPreset)
-        XCTAssertEqual(fresh.beautifyPreferences, EditorBeautifyPreferences(cornerRadius: 0, shadow: false, frame: false, background: .dark))
+        XCTAssertEqual(fresh.beautifyPreferences, EditorBeautifyPreferences(cornerRadius: 0, shadow: false, frame: false, background: .auto))
         XCTAssertTrue(fresh.beautifyPreferences.isOriginal)
 
         let custom = EditorBeautifyPreferences(cornerRadius: 16, shadow: true, frame: true, background: .dark)

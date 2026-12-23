@@ -94,7 +94,7 @@ struct EditorBeautifyPreferences: Equatable, Sendable {
         cornerRadius: 0,
         shadow: false,
         frame: false,
-        background: .dark
+        background: .auto
     )
     static let original = EditorBeautifyPreferences(
         cornerRadius: 0,
@@ -218,10 +218,61 @@ struct EditorMarkupState: Equatable {
     }
 
     func hasBeautifyChanges(comparedTo other: EditorMarkupState) -> Bool {
-        beautifyCornerRadius != other.beautifyCornerRadius
+        let shadowStyleChanged = (beautifyShadow || other.beautifyShadow)
+            && beautifyBackground != other.beautifyBackground
+        return beautifyCornerRadius != other.beautifyCornerRadius
             || beautifyShadow != other.beautifyShadow
             || beautifyFrame != other.beautifyFrame
-            || beautifyBackground != other.beautifyBackground
+            || shadowStyleChanged
+    }
+
+    mutating func clearAnnotations() {
+        strokes.removeAll()
+        stickers.removeAll()
+        autoRedactRegions.removeAll()
+        history.removeAll()
+    }
+
+    /// Remaps normalized top-down (`0...1`) annotations after vertical output cropping changes.
+    mutating func remapVertically(oldHeight: Int, newHeight: Int, deltaTopPixels: Int) {
+        guard oldHeight > 0, newHeight > 0 else { return }
+        if oldHeight == newHeight && deltaTopPixels == 0 { return }
+        let oldH = CGFloat(oldHeight)
+        let newH = CGFloat(newHeight)
+        let shift = CGFloat(deltaTopPixels)
+        let remapY: (CGFloat) -> CGFloat = { y in (y * oldH + shift) / newH }
+
+        strokes = strokes.compactMap { stroke in
+            let remappedYs = stroke.points.map { remapY($0.y) }
+            guard remappedYs.contains(where: { (0...1).contains($0) }) else { return nil }
+            var updated = stroke
+            updated.points = zip(stroke.points, remappedYs).map { point, ny in
+                CGPoint(x: point.x, y: min(1, max(0, ny)))
+            }
+            return updated
+        }
+        stickers = stickers.compactMap { sticker in
+            let ny = remapY(sticker.position.y)
+            guard ny >= -0.05 && ny <= 1.05 else { return nil }
+            var updated = sticker
+            updated.position.y = min(1, max(0, ny))
+            return updated
+        }
+        autoRedactRegions = autoRedactRegions.compactMap { region in
+            let r = region.normalizedRect
+            let top = max(0, min(1, remapY(r.minY)))
+            let bottom = max(0, min(1, remapY(r.maxY)))
+            let height = bottom - top
+            guard height > 0.002 else { return nil }
+            let newRect = CGRect(x: r.minX, y: top, width: r.width, height: height)
+            return AutoRedactRegion(
+                id: region.id,
+                category: region.category,
+                normalizedRect: newRect,
+                isEnabled: region.isEnabled,
+                matchedText: region.matchedText
+            )
+        }
     }
 
     mutating func appendStroke(_ stroke: MarkupStroke) {
@@ -231,8 +282,14 @@ struct EditorMarkupState: Equatable {
 
     mutating func undoLast() {
         while let last = history.popLast() {
-            if last == .stroke, !strokes.isEmpty { strokes.removeLast(); return }
-            if last == .sticker, !stickers.isEmpty { stickers.removeLast(); return }
+            if last == .stroke, !strokes.isEmpty {
+                strokes.removeLast()
+                return
+            }
+            if last == .sticker, !stickers.isEmpty {
+                stickers.removeLast()
+                return
+            }
         }
         if !strokes.isEmpty { strokes.removeLast() } else if !stickers.isEmpty { stickers.removeLast() }
     }
