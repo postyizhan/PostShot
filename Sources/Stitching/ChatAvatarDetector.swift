@@ -61,7 +61,7 @@ private extension ChatAvatarDetector {
         guard targetH >= targetW / 4 else { return nil }
 
         var pixels = [UInt8](repeating: 0, count: targetW * targetH * 4)
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         guard let ctx = CGContext(
             data: &pixels,
             width: targetW,

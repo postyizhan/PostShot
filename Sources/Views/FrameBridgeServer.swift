@@ -104,6 +104,7 @@ final class FrameBridgeServer {
     }
 
     func start() {
+        CaptureFrameStore.cleanupOrphanedDirectories(excluding: frameStore.storageDirectoryURL, olderThan: 3600)
         let sink = makeEventSink()
         transport.start(store: frameStore, gateBox: gateBox, onEvent: sink)
     }
@@ -145,9 +146,9 @@ final class FrameBridgeServer {
 
     private func scheduleStartingTimeout(seconds: TimeInterval) {
         startingTimeoutTask?.cancel()
-        let nanos = UInt64(max(0, seconds) * 1_000_000_000)
+        guard seconds.isFinite else { return }
         startingTimeoutTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: nanos)
+            try? await Task.sleep(for: .seconds(max(0, seconds)))
             if !Task.isCancelled { self?.cancelStartingIfPending() }
         }
     }

@@ -238,7 +238,7 @@ final class StitchViewModel {
                 switch outcome {
                 case .success(let report):
                     self.cachedChain = report.resolvedChain ?? chain
-                    let ids = Array(Set(self.images.compactMap(\.assetIdentifier)))
+                    let ids = Self.stitchedAssetIDs(for: report.segmentSpans, in: self.images)
                     self.result = StitchResult(image: report.image, sourceAssetIdentifiers: ids, segmentSpans: report.segmentSpans)
                 case .failure(let error): self.present(error: self.describe(error))
                 }
@@ -302,14 +302,14 @@ final class StitchViewModel {
                 }
             }
             stitchNotice = formatNotice(report: finalReport)
-            let ids = Array(Set(images.compactMap(\.assetIdentifier)))
+            let shouldReorder = finalReport.orderAdjustment != .none
+                && finalReport.resolvedOrder.count == images.count
+                && Set(finalReport.resolvedOrder).count == images.count
+            let orderedImages = shouldReorder ? finalReport.resolvedOrder.map { images[$0] } : images
+            let ids = Self.stitchedAssetIDs(for: finalReport.segmentSpans, in: orderedImages)
             // Set result before mutating images so StitchEditorView.handleImagesChanged doesn't trigger a redundant re-stitch.
             result = StitchResult(image: finalReport.image, sourceAssetIdentifiers: ids, segmentSpans: finalReport.segmentSpans)
-            if finalReport.orderAdjustment != .none,
-               finalReport.resolvedOrder.count == images.count,
-               Set(finalReport.resolvedOrder).count == images.count {
-                images = finalReport.resolvedOrder.map { images[$0] }
-            }
+            if shouldReorder { images = orderedImages }
             cachedChain = finalReport.resolvedChain ?? report.resolvedChain
         case .failure(let error):
             cachedChain = nil; result = nil
@@ -369,6 +369,12 @@ final class StitchViewModel {
     func swapPairAndRetry() { guard images.count == 2, !isStitching else { return }; images.swapAt(0, 1); refreshAutoCropAndStitchIfReady() }
     func reverseOrder() { guard images.count >= 2, !isStitching else { return }; images.reverse() }
     func reverseAllAndRetry() { guard images.count >= 2, !isStitching else { return }; images.reverse(); refreshAutoCropAndStitchIfReady() }
+
+    private static func stitchedAssetIDs(for spans: [SegmentSpan], in sourceImages: [SelectedImage]) -> [String] {
+        Array(Set(spans.compactMap(\.sourceIndex).compactMap { idx in
+            sourceImages.indices.contains(idx) ? sourceImages[idx].assetIdentifier : nil
+        }))
+    }
 
     // MARK: - Errors
 

@@ -241,7 +241,7 @@ private extension AutoRedactDetector {
         }
         for entry in entries {
             for match in AutoRedactTextClassifier.classifySensitiveMatches(in: entry.text) {
-                let rect = resolve(entry, match.range)
+                let rect = padTextRect(resolve(entry, match.range))
                 results.append(AutoRedactRegion(category: match.category, normalizedRect: rect, matchedText: match.substring))
             }
         }
@@ -251,7 +251,15 @@ private extension AutoRedactDetector {
             imageWidth: imageWidth,
             imageHeight: imageHeight,
             resolveSubRect: resolve
-        )
+        ).map { region in
+            AutoRedactRegion(
+                id: region.id,
+                category: region.category,
+                normalizedRect: padTextRect(region.normalizedRect),
+                isEnabled: region.isEnabled,
+                matchedText: region.matchedText
+            )
+        }
         results.append(contentsOf: nicknames)
         return results
     }
@@ -267,13 +275,22 @@ private extension AutoRedactDetector {
         return mapToGlobal(local, bandY: entry.bandY, bandHeight: entry.bandHeight, totalHeight: totalHeight)
     }
 
+    static func clampUnitRect(_ rect: CGRect) -> CGRect {
+        let minX = min(1, max(0, rect.minX))
+        let minY = min(1, max(0, rect.minY))
+        let maxX = min(1, max(minX, rect.maxX))
+        let maxY = min(1, max(minY, rect.maxY))
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
+
+    static func padTextRect(_ rect: CGRect) -> CGRect {
+        let padded = rect.insetBy(dx: -rect.height * 0.12, dy: -rect.height * 0.08)
+        return clampUnitRect(padded)
+    }
+
     static func expandFaceRect(_ rect: CGRect) -> CGRect {
         let expanded = rect.insetBy(dx: -rect.width * 0.25, dy: -rect.height * 0.25)
-        let minX = min(1, max(0, expanded.minX))
-        let minY = min(1, max(0, expanded.minY))
-        let maxX = min(1, max(minX, expanded.maxX))
-        let maxY = min(1, max(minY, expanded.maxY))
-        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        return clampUnitRect(expanded)
     }
 
     static func mapToGlobal(_ rect: CGRect, bandY: Int, bandHeight: Int, totalHeight: Int) -> CGRect {

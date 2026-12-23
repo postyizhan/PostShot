@@ -103,23 +103,23 @@ final class MarkupExportRendererTests: XCTestCase {
 
     // MARK: - Tests
 
-    func testFastPathReturnsUnchangedImageWhenNothingEnabled() {
+    func testFastPathReturnsUnchangedImageWhenNothingEnabled() throws {
         let base = makeSolidImage(width: 360, height: 480, r: 20, g: 120, b: 220)
         let markup = plainMarkupState()
 
         XCTAssertFalse(MarkupExportRenderer.needsRendering(for: markup))
-        let output = MarkupExportRenderer.render(baseImage: base, markup: markup)
+        let output = try MarkupExportRenderer.renderOrThrow(baseImage: base, markup: markup)
         XCTAssertEqual(output.width, base.width)
         XCTAssertEqual(output.height, base.height)
         XCTAssertTrue(output === base)
     }
 
-    func testOrientationPreservedInTopDownRender() {
+    func testOrientationPreservedInTopDownRender() throws {
         let base = makeTopBottomBandedImage(width: 360, height: 400)
         var markup = plainMarkupState()
         markup.beautifyFrame = true
 
-        let output = MarkupExportRenderer.render(baseImage: base, markup: markup)
+        let output = try MarkupExportRenderer.renderOrThrow(baseImage: base, markup: markup)
         let topPixel = pixelRGBA(output, x: 180, y: 80)
         let bottomPixel = pixelRGBA(output, x: 180, y: 320)
 
@@ -129,7 +129,7 @@ final class MarkupExportRendererTests: XCTestCase {
         XCTAssertGreaterThan(bottomPixel.b, 240)
     }
 
-    func testRedPenStrokeMutatesPixelsAlongStrokePath() {
+    func testRedPenStrokeMutatesPixelsAlongStrokePath() throws {
         let base = makeSolidImage(width: 360, height: 480)
         var markup = plainMarkupState()
         markup.appendStroke(MarkupStroke(
@@ -141,7 +141,7 @@ final class MarkupExportRendererTests: XCTestCase {
         ))
 
         XCTAssertTrue(MarkupExportRenderer.needsRendering(for: markup))
-        let output = MarkupExportRenderer.render(baseImage: base, markup: markup)
+        let output = try MarkupExportRenderer.renderOrThrow(baseImage: base, markup: markup)
         XCTAssertEqual(output.width, 360)
         XCTAssertEqual(output.height, 480)
 
@@ -156,7 +156,7 @@ final class MarkupExportRendererTests: XCTestCase {
         XCTAssertEqual(offStroke.b, 255)
     }
 
-    func testArrowRectAndSolidRedactStrokesRenderExpectedPixels() {
+    func testArrowRectAndSolidRedactStrokesRenderExpectedPixels() throws {
         let base = makeSolidImage(width: 360, height: 480)
         var markup = plainMarkupState()
         markup.appendStroke(MarkupStroke(
@@ -182,7 +182,7 @@ final class MarkupExportRendererTests: XCTestCase {
             redactStyle: .solid
         ))
 
-        let output = MarkupExportRenderer.render(baseImage: base, markup: markup)
+        let output = try MarkupExportRenderer.renderOrThrow(baseImage: base, markup: markup)
         let arrowPixel = pixelRGBA(output, x: 180, y: 96)
         XCTAssertGreaterThan(arrowPixel.b, 180)
         XCTAssertLessThan(arrowPixel.r, 80)
@@ -197,7 +197,7 @@ final class MarkupExportRendererTests: XCTestCase {
         XCTAssertLessThan(solidPixel.b, 40)
     }
 
-    func testTrueMosaicBlurAndAutoRedactRegionsOnTexturedBase() {
+    func testTrueMosaicBlurAndAutoRedactRegionsOnTexturedBase() throws {
         let base = makeTexturedBandedImage(width: 360, height: 480, stripeWidth: 2)
         var markup = plainMarkupState()
 
@@ -236,7 +236,7 @@ final class MarkupExportRendererTests: XCTestCase {
         ]
 
         XCTAssertTrue(MarkupExportRenderer.needsRendering(for: markup))
-        let output = MarkupExportRenderer.render(baseImage: base, markup: markup)
+        let output = try MarkupExportRenderer.renderOrThrow(baseImage: base, markup: markup)
 
         // Orientation preserved: top untouched area stays red-striped, bottom untouched area stays blue-striped.
         let topUntouched = pixelRGBA(output, x: 180, y: 40)
@@ -270,14 +270,14 @@ final class MarkupExportRendererTests: XCTestCase {
         XCTAssertLessThan(blurStrokePixel.r, 20)
     }
 
-    func testTextStickerRendersVisiblePixelsAroundCenter() {
+    func testTextStickerRendersVisiblePixelsAroundCenter() throws {
         let base = makeSolidImage(width: 360, height: 480)
         var markup = plainMarkupState()
         markup.textColor = .white
         markup.textHasBackground = true
         markup.addSticker(text: "TEST", normalizedCenter: CGPoint(x: 0.5, y: 0.5))
 
-        let output = MarkupExportRenderer.render(baseImage: base, markup: markup)
+        let output = try MarkupExportRenderer.renderOrThrow(baseImage: base, markup: markup)
         var mutatedCount = 0
         for y in 225...255 {
             for x in 160...200 {
@@ -295,12 +295,12 @@ final class MarkupExportRendererTests: XCTestCase {
         XCTAssertEqual(corner.b, 255)
     }
 
-    func testCornerRadiusWithoutShadowClipsCornersTransparent() {
+    func testCornerRadiusWithoutShadowClipsCornersTransparent() throws {
         let base = makeSolidImage(width: 360, height: 360, r: 30, g: 100, b: 220)
         var markup = plainMarkupState()
         markup.beautifyCornerRadius = 20
 
-        let output = MarkupExportRenderer.render(baseImage: base, markup: markup)
+        let output = try MarkupExportRenderer.renderOrThrow(baseImage: base, markup: markup)
         XCTAssertEqual(output.width, 360)
         XCTAssertEqual(output.height, 360)
 
@@ -321,7 +321,7 @@ final class MarkupExportRendererTests: XCTestCase {
         markup.beautifyShadow = true
 
         let expectedPad = max(24, Int((CGFloat(base.width) * 0.04).rounded()))
-        let output = MarkupExportRenderer.render(baseImage: base, markup: markup)
+        let output = try MarkupExportRenderer.renderOrThrow(baseImage: base, markup: markup)
         XCTAssertEqual(output.width, 360 + expectedPad * 2)
         XCTAssertEqual(output.height, 360 + expectedPad * 2)
         XCTAssertEqual(pixelRGBA(output, x: 0, y: 0).a, 0)
@@ -348,7 +348,7 @@ final class MarkupExportRendererTests: XCTestCase {
         XCTAssertGreaterThan(bottomPadPixel.a, topPadPixel.a, "Shadow should fall below the card on transparent padding")
     }
 
-    func testResolvedShadowBackgroundAdaptsToDarkAndLightImages() {
+    func testResolvedShadowBackgroundAdaptsToDarkAndLightImages() throws {
         let darkBase = makeSolidImage(width: 120, height: 120, r: 20, g: 22, b: 24)
         let midtoneBase = makeSolidImage(width: 120, height: 120, r: 30, g: 100, b: 220)
         let lightBase = makeSolidImage(width: 120, height: 120, r: 245, g: 245, b: 245)
@@ -369,8 +369,8 @@ final class MarkupExportRendererTests: XCTestCase {
         darkMarkup.beautifyShadow = true; darkMarkup.beautifyBackground = .dark
         var lightMarkup = plainMarkupState()
         lightMarkup.beautifyShadow = true; lightMarkup.beautifyBackground = .light
-        let darkOut = MarkupExportRenderer.render(baseImage: darkBase, markup: darkMarkup)
-        let lightOut = MarkupExportRenderer.render(baseImage: lightBase, markup: lightMarkup)
+        let darkOut = try MarkupExportRenderer.renderOrThrow(baseImage: darkBase, markup: darkMarkup)
+        let lightOut = try MarkupExportRenderer.renderOrThrow(baseImage: lightBase, markup: lightMarkup)
         XCTAssertEqual(pixelRGBA(darkOut, x: 0, y: 0).a, 0)
         let pad = max(24, Int((CGFloat(darkBase.width) * 0.04).rounded()))
         let darkShadow = pixelRGBA(darkOut, x: darkOut.width / 2, y: darkOut.height - pad + 4)

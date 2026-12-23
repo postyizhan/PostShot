@@ -42,7 +42,15 @@ enum ScrollIndicatorRemover {
         protectedBottomRows: Int
     ) {
         let width = context.width
-        guard width >= 48, totalHeight > 0, let rawData = context.data else { return }
+        guard width >= 48,
+              totalHeight > 0,
+              totalHeight <= context.height,
+              context.bitsPerComponent == 8,
+              context.bitsPerPixel == 32,
+              context.bytesPerRow >= width * 4,
+              segments.count == scaledHeights.count,
+              segments.count == overlaps.count,
+              let rawData = context.data else { return }
         guard let zone = makeZone(width: width) else { return }
         let canvas = rawData.assumingMemoryBound(to: UInt8.self)
         let stride = context.bytesPerRow

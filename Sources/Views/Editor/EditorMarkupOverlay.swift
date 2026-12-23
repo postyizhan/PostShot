@@ -173,21 +173,42 @@ private extension EditorMarkupOverlay {
         }
     }
 
+    private static let checkerboardTile: UIImage? = {
+        let cellPx = 16
+        let side = cellPx * 2
+        let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+            space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        let light: CGFloat = 0.72
+        let dark: CGFloat = 0.36
+        ctx.setFillColor(red: light, green: light, blue: light, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: cellPx, height: cellPx))
+        ctx.fill(CGRect(x: cellPx, y: cellPx, width: cellPx, height: cellPx))
+        ctx.setFillColor(red: dark, green: dark, blue: dark, alpha: 1)
+        ctx.fill(CGRect(x: cellPx, y: 0, width: cellPx, height: cellPx))
+        ctx.fill(CGRect(x: 0, y: cellPx, width: cellPx, height: cellPx))
+        return ctx.makeImage().map { UIImage(cgImage: $0, scale: 1, orientation: .up) }
+    }()
+
     func drawCheckerboardFallback(clippedTo path: Path, size: CGSize, in context: inout GraphicsContext) {
         let bounds = path.boundingRect
+        guard !bounds.isNull, !bounds.isEmpty,
+              bounds.minX.isFinite, bounds.maxX.isFinite,
+              bounds.minY.isFinite, bounds.maxY.isFinite else { return }
         let cell = max(4, size.width * 0.018)
-        let startCol = Int(floor(bounds.minX / cell)), endCol = Int(ceil(bounds.maxX / cell))
-        let startRow = Int(floor(bounds.minY / cell)), endRow = Int(ceil(bounds.maxY / cell))
-        context.drawLayer { layer in
-            layer.clip(to: path)
-            for row in startRow...endRow {
-                for col in startCol...endCol {
-                    let shade = ((col + row) & 1 == 0) ? Color(white: 0.72) : Color(white: 0.36)
-                    let rect = CGRect(x: CGFloat(col) * cell, y: CGFloat(row) * cell, width: cell, height: cell)
-                    layer.fill(Path(rect), with: .color(shade))
-                }
-            }
+        guard cell.isFinite, cell > 0, let tile = Self.checkerboardTile else {
+            context.fill(path, with: .color(Color(white: 0.54)))
+            return
         }
+        let shading = GraphicsContext.Shading.tiledImage(
+            Image(uiImage: tile),
+            origin: .zero,
+            sourceRect: CGRect(x: 0, y: 0, width: 1, height: 1),
+            scale: cell / 16.0
+        )
+        context.fill(path, with: shading)
     }
 
     func drawFreehand(

@@ -10,7 +10,7 @@ extension FixedBarDetector {
     static func filterChromeOutliers(_ buffers: [PixelBuffer], config: Config) -> [PixelBuffer] {
         guard buffers.count >= 3, config.chromeOutlierThreshold.isFinite else { return buffers }
         let height = buffers[0].height
-        let band = max(1, min(height / 3, Int((Float(height) * config.maxBandFraction).rounded(.up))))
+        let band = max(1, min(height / 3, Int((Float(height) * clampedMaxBandFraction(config)).rounded(.up))))
         var bestMedoid = 0
         var bestTotal: Float = .greatestFiniteMagnitude
         for i in buffers.indices {
@@ -55,7 +55,7 @@ extension FixedBarDetector {
     static func statusBandRows(aspectRatio: Float?, height: Int, config: Config) -> Int {
         guard let aspect = aspectRatio, aspect.isFinite, config.statusBandMinAspect.isFinite,
               aspect >= config.statusBandMinAspect, config.statusBandFraction.isFinite else { return 0 }
-        let frac = max(0, min(config.statusBandFraction, config.maxBandFraction))
+        let frac = max(0, min(config.statusBandFraction, clampedMaxBandFraction(config)))
         return Int((Float(height) * frac).rounded(.down))
     }
 
@@ -133,8 +133,9 @@ extension FixedBarDetector {
     }
 
     private static func isCandidateBarZone(y: Int, height: Int, config: Config) -> Bool {
-        guard config.maxBandFraction.isFinite else { return false }
-        let band = max(1, Int((Float(height) * max(0, min(config.maxBandFraction, 0.45))).rounded(.up)))
+        let maxBand = clampedMaxBandFraction(config)
+        guard maxBand > 0 else { return false }
+        let band = max(1, Int((Float(height) * maxBand).rounded(.up)))
         return y < band || y >= height - band
     }
 

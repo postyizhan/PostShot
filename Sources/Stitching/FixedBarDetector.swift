@@ -83,6 +83,10 @@ enum FixedBarDetector {
     /// when the page has no app nav bar for the detector to find.
     static let recordingStatusBandFloor: Float = 0.065
 
+    static func clampedMaxBandFraction(_ config: Config) -> Float {
+        config.maxBandFraction.isFinite ? max(0, min(config.maxBandFraction, 0.45)) : 0
+    }
+
     /// Returns at most `maxSamples` evenly spaced indices spanning `0...(total - 1)`, always
     /// including both endpoints when `total > maxSamples`.
     static func evenSampleIndices(total: Int, maxSamples: Int = 12) -> [Int] {
@@ -171,8 +175,9 @@ enum FixedBarDetector {
         let floor = minimumTopFraction.isFinite ? max(0, minimumTopFraction) : 0
         let rawTop = top > 0 ? (Float(top) / Float(height) + margin) : 0
         let rawBottom = bottom > 0 ? (Float(bottom) / Float(height) + margin) : 0
-        let topFrac = min(max(rawTop, floor), config.maxBandFraction)
-        let bottomFrac = min(rawBottom, config.maxBandFraction)
+        let maxBand = clampedMaxBandFraction(config)
+        let topFrac = min(max(rawTop, floor), maxBand)
+        let bottomFrac = min(rawBottom, maxBand)
         return (topFrac, bottomFrac)
     }
 }

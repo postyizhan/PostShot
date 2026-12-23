@@ -25,7 +25,10 @@ final class FrameBridgeTransport: @unchecked Sendable {
     }
 
     private let queue = DispatchQueue(label: "com.postshot.bridge.server", qos: .userInitiated)
+    private let port: UInt16
     private let clock: @Sendable () -> TimeInterval
+    private let boundPortLock = NSLock()
+    private var _boundPort: UInt16?
     private var listener: NWListener?
     private var sessions: [ObjectIdentifier: SessionEntry] = [:]
     private var isListeningRequested = false
@@ -36,14 +39,54 @@ final class FrameBridgeTransport: @unchecked Sendable {
     private var onEvent: (@Sendable (Event) -> Void)?
 
     private static let retryDelays: [TimeInterval] = [0.25, 0.5, 1.0, 1.5]
+    private static let maxConcurrentSessions = 2
+
+    var boundPort: UInt16? {
+        boundPortLock.lock()
+        defer { boundPortLock.unlock() }
+        return _boundPort
+    }
 
     static func retryDelay(for error: NWError, attempt: Int) -> TimeInterval? {
         guard case .posix(.EADDRINUSE) = error, attempt >= 0, attempt < retryDelays.count else { return nil }
         return retryDelays[attempt]
     }
 
-    init(clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+    static func isLoopbackEndpoint(_ endpoint: NWEndpoint) -> Bool {
+        switch endpoint {
+        case .hostPort(let host, _):
+            switch host {
+            case .ipv4(let addr):
+                let b = Array(addr.rawValue)
+                return b.count == 4 && b[0] == 127
+            case .ipv6(let addr):
+                let b = Array(addr.rawValue)
+                guard b.count == 16 else { return false }
+                let isV6Loop = b[0..<15].allSatisfy { $0 == 0 } && b[15] == 1
+                let isV4Mapped = b[0..<10].allSatisfy { $0 == 0 } && b[10] == 0xFF && b[11] == 0xFF && b[12] == 127
+                return isV6Loop || isV4Mapped
+            case .name(let name, _):
+                return name == "127.0.0.1" || name == "::1" || name == "localhost"
+            @unknown default:
+                return false
+            }
+        default:
+            return false
+        }
+    }
+
+    init(
+        port: UInt16 = FrameBridge.port,
+        clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    ) {
+        self.port = port
         self.clock = clock
+    }
+
+    private func setBoundPort(_ value: UInt16?) {
+        boundPortLock.lock()
+        _boundPort = value
+        boundPortLock.unlock()
     }
 
     deinit {
@@ -82,6 +125,7 @@ final class FrameBridgeTransport: @unchecked Sendable {
             self.cancelRetry()
             self.listener?.cancel()
             self.listener = nil
+            self.setBoundPort(nil)
             let activeIDs = Array(self.sessions.keys)
             for id in activeIDs {
                 self.cleanupConnection(id: id, reason: "监听已停止")
@@ -103,9 +147,8 @@ final class FrameBridgeTransport: @unchecked Sendable {
         let clock = self.clock
         queue.async {
             let now = clock()
-            guard let drained = gateBox.drainStagedFrameIfOpen(at: now),
-                  let saved = store.append(drained.payload, timestamp: now) else { return }
-            onEvent(.frameStored(sessionID: drained.sessionID, index: saved.index, thumbnail: saved.thumbnail))
+            guard let drained = gateBox.drainStagedFrameIfOpen(at: now) else { return }
+            self.storeFrame(drained.payload, sessionID: drained.sessionID, timestamp: now, store: store, onEvent: onEvent)
         }
     }
 
@@ -128,9 +171,13 @@ final class FrameBridgeTransport: @unchecked Sendable {
               let onEvent else { return }
         do {
             let params = NWParameters.tcp
+            params.requiredInterfaceType = .loopback
             params.acceptLocalOnly = true
             params.allowLocalEndpointReuse = true
-            let newListener = try NWListener(using: params, on: NWEndpoint.Port(rawValue: FrameBridge.port)!)
+            if port != 0, let nwPort = NWEndpoint.Port(rawValue: port) {
+                params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: nwPort)
+            }
+            let newListener = try NWListener(using: params)
             self.listener = newListener
             onEvent(.state("启动中…"))
             newListener.stateUpdateHandler = { [weak self, weak newListener] state in
@@ -138,15 +185,19 @@ final class FrameBridgeTransport: @unchecked Sendable {
                 switch state {
                 case .ready:
                     self.cancelRetry()
-                    onEvent(.state("监听中 (127.0.0.1:\(FrameBridge.port))"))
+                    let actualPort = newListener.port?.rawValue ?? self.port
+                    self.setBoundPort(newListener.port?.rawValue)
+                    onEvent(.state("监听中 (127.0.0.1:\(actualPort))"))
                 case .waiting(let err):
                     onEvent(.state("等待网络就绪：\(err.localizedDescription)"))
                 case .failed(let err):
                     self.listener = nil
+                    self.setBoundPort(nil)
                     newListener.cancel()
                     self.handleListenerFailure(err, onEvent: onEvent)
                 case .cancelled:
                     self.listener = nil
+                    self.setBoundPort(nil)
                     onEvent(.state("已停止"))
                 default:
                     break
@@ -183,6 +234,10 @@ final class FrameBridgeTransport: @unchecked Sendable {
         gateBox: CaptureStartGateBox,
         onEvent: @escaping @Sendable (Event) -> Void
     ) {
+        guard Self.isLoopbackEndpoint(conn.endpoint), sessions.count < Self.maxConcurrentSessions else {
+            conn.cancel()
+            return
+        }
         let id = ObjectIdentifier(conn)
         sessions[id] = SessionEntry(conn: conn, decoder: FrameProtocol.Decoder())
         onEvent(.connected)
@@ -247,14 +302,19 @@ final class FrameBridgeTransport: @unchecked Sendable {
             let now = clock()
             if let accepted = gateBox.receiveFrame(msg.payload, at: now) {
                 for payload in accepted.payloads {
-                    if let saved = store.append(payload, timestamp: now) {
-                        onEvent(.frameStored(sessionID: accepted.sessionID, index: saved.index, thumbnail: saved.thumbnail))
-                    }
+                    storeFrame(payload, sessionID: accepted.sessionID, timestamp: now, store: store, onEvent: onEvent)
                 }
             }
         case .control:
             let text = String(data: msg.payload, encoding: .utf8) ?? ""
             if text == "started" {
+                let hasOtherActive = sessions.contains { key, entry in
+                    key != id && entry.activeSessionID != nil && entry.activeSessionID == gateBox.currentSessionID
+                }
+                guard !hasOtherActive else {
+                    cleanupConnection(id: id, reason: "已有活跃录制会话")
+                    return
+                }
                 store.reset()
                 let started = gateBox.startBroadcast(at: clock())
                 sessions[id]?.activeSessionID = started.sessionID
@@ -266,12 +326,33 @@ final class FrameBridgeTransport: @unchecked Sendable {
                     sessions[id]?.didFinishNormally = true
                     if let sid {
                         _ = gateBox.finishBroadcast(matchingSessionID: sid)
-                    } else {
+                    } else if !hasOtherActiveSession(excluding: id, gateBox: gateBox) {
                         gateBox.finishBroadcast()
                     }
                 }
                 onEvent(.control(sessionID: sid, text: text))
             }
+        }
+    }
+
+    private func hasOtherActiveSession(excluding id: ObjectIdentifier, gateBox: CaptureStartGateBox) -> Bool {
+        sessions.contains { key, entry in
+            key != id && entry.activeSessionID != nil && entry.activeSessionID == gateBox.currentSessionID
+        }
+    }
+
+    private func storeFrame(
+        _ payload: Data,
+        sessionID: UInt64,
+        timestamp: TimeInterval,
+        store: CaptureFrameStore,
+        onEvent: @escaping @Sendable (Event) -> Void
+    ) {
+        do {
+            let saved = try store.appendThrowing(payload, timestamp: timestamp)
+            onEvent(.frameStored(sessionID: sessionID, index: saved.index, thumbnail: saved.thumbnail))
+        } catch {
+            onEvent(.error(diagnostic: "写盘失败：\(error.localizedDescription)", message: "录制帧保存失败"))
         }
     }
 

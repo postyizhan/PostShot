@@ -57,6 +57,7 @@ enum StitchGraphResolver {
         images: [CGImage], rawImages: [CGImage]? = nil, options: StitchEngine.Options,
         canonicalSize: PixelSize, progress: StitchEngine.ProgressHandler
     ) -> Result<ResolvedChain, StitchEngine.StitchError> {
+        guard !images.isEmpty else { return .failure(.noImages) }
         let ctx = Context(options: options, canonicalSize: canonicalSize)
         let poolIndices = (options.backfill?.poolIndices.count == images.count) ? options.backfill?.poolIndices : nil
         if images.count == 1 {

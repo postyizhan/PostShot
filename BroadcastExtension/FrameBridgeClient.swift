@@ -11,21 +11,29 @@ import Network
 /// `DispatchQueue` `queue`.
 final class FrameBridgeClient: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.postshot.bridge.client", qos: .userInitiated)
+    private let port: UInt16
     private let maxInFlightFrames = 8
     private var connection: NWConnection?
     private var inFlightFrames = 0
+
+    init(port: UInt16 = FrameBridge.port) {
+        self.port = port
+    }
 
     var canAcceptFrame: Bool {
         queue.sync { connection != nil && inFlightFrames < maxInFlightFrames }
     }
 
     func connect() {
+        guard let nwPort = NWEndpoint.Port(rawValue: port) else { return }
         queue.sync {
             connection?.cancel()
+            let params = NWParameters.tcp
+            params.requiredInterfaceType = .loopback
             let conn = NWConnection(
                 host: NWEndpoint.Host(FrameBridge.host),
-                port: NWEndpoint.Port(rawValue: FrameBridge.port)!,
-                using: .tcp
+                port: nwPort,
+                using: params
             )
             inFlightFrames = 0
             connection = conn

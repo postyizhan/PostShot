@@ -225,8 +225,10 @@ enum PhotoSaver {
                     continuation.resume(returning: assets.count)
                 } else if let error {
                     let nsErr = error as NSError
-                    // PHPhotosErrorDomain code 3072 = user cancelled
-                    if nsErr.domain == "PHPhotosErrorDomain" || nsErr.code == 3072 {
+                    let isUserCancelled =
+                        (nsErr.domain == PHPhotosError.errorDomain && nsErr.code == PHPhotosError.userCancelled.rawValue)
+                        || (nsErr.domain == NSCocoaErrorDomain && nsErr.code == NSUserCancelledError)
+                    if isUserCancelled {
                         continuation.resume(throwing: PhotoSaverError.deleteCancelled)
                     } else {
                         continuation.resume(throwing: PhotoSaverError.saveFailed(error))

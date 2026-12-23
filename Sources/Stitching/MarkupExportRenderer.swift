@@ -46,11 +46,6 @@ enum MarkupExportRenderer {
         }
     }
 
-    /// Renders `markup` onto `baseImage`, returning `baseImage` unchanged on fast-path or render failure.
-    static func render(baseImage: CGImage, markup: EditorMarkupState) -> CGImage {
-        (try? renderOrThrow(baseImage: baseImage, markup: markup)) ?? baseImage
-    }
-
     /// Renders `markup` onto `baseImage`, throwing `RenderError` if canvas allocation or context creation fails.
     static func renderOrThrow(baseImage: CGImage, markup: EditorMarkupState) throws -> CGImage {
         guard needsRendering(for: markup) else { return baseImage }
@@ -236,7 +231,7 @@ private extension MarkupExportRenderer {
                 width: max(2, r.width * imageRect.width),
                 height: max(2, r.height * imageRect.height)
             )
-            let corner = max(3 * scale, min(rect.width, rect.height) * 0.14)
+            let corner = min(3 * scale, min(rect.width, rect.height) * 0.12)
             let path = UIBezierPath(roundedRect: rect, cornerRadius: corner).cgPath
             drawRedactedPath(path, style: markup.autoRedactStyle, layers: layers, in: imageRect, ctx: ctx)
         }

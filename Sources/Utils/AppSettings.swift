@@ -125,9 +125,7 @@ final class AppSettings {
         self.soundEnabled   = defaults.object(forKey: Keys.soundEnabled)   as? Bool ?? true
         self.hapticsEnabled = defaults.object(forKey: Keys.hapticsEnabled) as? Bool ?? true
 
-        let storedQuality = defaults.object(forKey: Keys.exportQuality) != nil
-            ? defaults.double(forKey: Keys.exportQuality)
-            : 0.85
+        let storedQuality = (defaults.object(forKey: Keys.exportQuality) as? NSNumber)?.doubleValue ?? 0.85
         self.exportQuality = Self.clampQuality(storedQuality)
 
         self.targetAlbumName = defaults.string(forKey: Keys.targetAlbumName) ?? ""
@@ -193,7 +191,7 @@ final class AppSettings {
     }
 
     var targetAlbumDisplayName: String {
-        targetAlbumName.isEmpty ? "所有照片" : targetAlbumName
+        PhotoSaver.normalizedAlbumName(targetAlbumName) ?? "所有照片"
     }
 
     var originalCleanupPolicy: OriginalCleanupPolicy {
@@ -215,7 +213,9 @@ final class AppSettings {
     /// Last-confirmed editor beautify style applied to new editor sessions.
     var beautifyPreferences: EditorBeautifyPreferences {
         didSet {
-            defaults.set(Double(max(0, beautifyPreferences.cornerRadius)), forKey: Keys.beautifyCornerRadius)
+            let rawRadius = beautifyPreferences.cornerRadius
+            let safeRadius = rawRadius.isFinite ? max(0, rawRadius) : 0
+            defaults.set(Double(safeRadius), forKey: Keys.beautifyCornerRadius)
             defaults.set(beautifyPreferences.shadow, forKey: Keys.beautifyShadow)
             defaults.set(beautifyPreferences.frame, forKey: Keys.beautifyFrame)
             defaults.set(beautifyPreferences.background.rawValue, forKey: Keys.beautifyBackground)
@@ -248,14 +248,16 @@ final class AppSettings {
     }
 
     private static func clampQuality(_ value: Double) -> Double {
-        min(max(value, 0.1), 1.0)
+        guard value.isFinite else { return 0.85 }
+        return min(max(value, 0.1), 1.0)
     }
 
     private static func resolveInitialBeautifyPreferences(defaults: UserDefaults) -> EditorBeautifyPreferences {
         guard defaults.object(forKey: Keys.beautifyCornerRadius) != nil else {
             return .defaultPreset
         }
-        let radius = max(0, CGFloat(defaults.double(forKey: Keys.beautifyCornerRadius)))
+        let storedRadius = (defaults.object(forKey: Keys.beautifyCornerRadius) as? NSNumber)?.doubleValue ?? 0
+        let radius = storedRadius.isFinite ? max(0, CGFloat(storedRadius)) : 0
         let shadow = defaults.bool(forKey: Keys.beautifyShadow)
         let frame = defaults.bool(forKey: Keys.beautifyFrame)
         let rawBackground = defaults.string(forKey: Keys.beautifyBackground) ?? ""

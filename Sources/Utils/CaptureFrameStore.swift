@@ -11,16 +11,39 @@ import UIKit
 /// loaded on demand whenever `StitchEngine` needs to bridge a fast-scroll gap or trailing outlier.
 final class CaptureFrameStore: @unchecked Sendable {
 
+    static let maxFrames = 300
+    static let maxTotalBytes: Int64 = 512 * 1024 * 1024
+
+    enum StoreError: Error, LocalizedError {
+        case invalidPayload
+        case capacityExceeded
+        case writeFailed(Error)
+
+        var errorDescription: String? {
+            switch self {
+            case .invalidPayload: return "录制帧数据无效"
+            case .capacityExceeded: return "录制帧缓存已达上限"
+            case .writeFailed(let error): return "写入缓存失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
     struct Entry {
         let index: Int
         let fileURL: URL
         let signature: [Float]
         let timestamp: TimeInterval
+        let byteCount: Int64
     }
 
     private let lock = NSLock()
     private var directoryURL: URL
     private var entries: [Entry] = []
+    private var totalBytes: Int64 = 0
+
+    internal var storageDirectoryURL: URL {
+        lock.withLock { directoryURL }
+    }
 
     init() {
         directoryURL = Self.makeDirectory()
@@ -31,42 +54,72 @@ final class CaptureFrameStore: @unchecked Sendable {
     }
 
     var count: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return entries.count
+        lock.withLock { entries.count }
+    }
+
+    /// Removes orphaned `PostShotCapture-*` temp directories left behind by prior crashed runs.
+    static func cleanupOrphanedDirectories(excluding activeURL: URL? = nil, olderThan minAge: TimeInterval = 0) {
+        let fm = FileManager.default
+        let activePath = activeURL?.standardizedFileURL.path
+        let now = Date()
+        guard let items = try? fm.contentsOfDirectory(
+            at: fm.temporaryDirectory, includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey], options: [.skipsHiddenFiles]
+        ) else { return }
+        for item in items where item.lastPathComponent.hasPrefix("PostShotCapture-") {
+            if let activePath, item.standardizedFileURL.path == activePath { continue }
+            let vals = try? item.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey])
+            guard vals?.isDirectory == true else { continue }
+            if minAge > 0, let mod = vals?.contentModificationDate, now.timeIntervalSince(mod) < minAge { continue }
+            try? fm.removeItem(at: item)
+        }
     }
 
     /// Writes one encoded frame to disk and returns its pool index plus a small UI preview image.
     func append(
         _ data: Data, timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime
     ) -> (index: Int, thumbnail: UIImage)? {
+        try? appendThrowing(data, timestamp: timestamp)
+    }
+
+    private func canFit(_ payloadBytes: Int64) -> Bool {
+        entries.count < Self.maxFrames && totalBytes + payloadBytes <= Self.maxTotalBytes
+    }
+
+    /// Writes one encoded frame to disk, enforcing capacity caps and surfacing I/O errors explicitly.
+    func appendThrowing(
+        _ data: Data, timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) throws -> (index: Int, thumbnail: UIImage) {
         guard !data.isEmpty,
               let thumbCG = Self.makeThumbnailCGImage(from: data, maxPixel: 240),
-              let sig = Self.signature(from: thumbCG) else { return nil }
-
-        lock.lock()
-        let idx = entries.count
-        let dir = directoryURL
-        lock.unlock()
-
+              let sig = Self.signature(from: thumbCG) else {
+            throw StoreError.invalidPayload
+        }
+        let payloadBytes = Int64(data.count)
+        let (idx, dir) = try lock.withLock { () -> (Int, URL) in
+            guard canFit(payloadBytes) else { throw StoreError.capacityExceeded }
+            return (entries.count, directoryURL)
+        }
         let fileURL = dir.appendingPathComponent(String(format: "frame-%05d.img", idx))
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             try data.write(to: fileURL, options: .atomic)
         } catch {
-            return nil
+            throw StoreError.writeFailed(error)
         }
-
-        lock.lock()
-        let finalIndex = entries.count
-        guard finalIndex == idx && directoryURL == dir else {
-            // Reset or concurrent append raced with write: discard orphaned write outside lock.
-            lock.unlock()
+        let finalIndex: Int
+        do {
+            finalIndex = try lock.withLock { () throws -> Int in
+                guard entries.count == idx, directoryURL == dir else { throw StoreError.writeFailed(CocoaError(.fileWriteUnknown)) }
+                guard canFit(payloadBytes) else { throw StoreError.capacityExceeded }
+                let next = entries.count
+                entries.append(Entry(index: next, fileURL: fileURL, signature: sig, timestamp: timestamp, byteCount: payloadBytes))
+                totalBytes += payloadBytes
+                return next
+            }
+        } catch {
             try? FileManager.default.removeItem(at: fileURL)
-            return nil
+            throw error
         }
-        entries.append(Entry(index: finalIndex, fileURL: fileURL, signature: sig, timestamp: timestamp))
-        lock.unlock()
         return (finalIndex, UIImage(cgImage: thumbCG))
     }
 
@@ -74,27 +127,28 @@ final class CaptureFrameStore: @unchecked Sendable {
     /// their disk files, returning the number of remaining entries in the pool.
     @discardableResult
     func trimTail(since cutoffTime: TimeInterval) -> Int {
-        lock.lock()
-        var removedURLs: [URL] = []
-        while let last = entries.last, last.timestamp >= cutoffTime {
-            removedURLs.append(last.fileURL)
-            entries.removeLast()
+        let (removedURLs, remaining) = lock.withLock { () -> ([URL], Int) in
+            var removed: [URL] = []
+            while let last = entries.last, last.timestamp >= cutoffTime {
+                removed.append(last.fileURL)
+                totalBytes = max(0, totalBytes - last.byteCount)
+                entries.removeLast()
+            }
+            return (removed, entries.count)
         }
-        let remaining = entries.count
-        lock.unlock()
-        for url in removedURLs {
-            try? FileManager.default.removeItem(at: url)
-        }
+        for url in removedURLs { try? FileManager.default.removeItem(at: url) }
         return remaining
     }
 
     /// Deletes all stored frame files and prepares a fresh temporary directory.
     func reset() {
-        lock.lock()
-        let oldDir = directoryURL
-        entries.removeAll()
-        directoryURL = Self.makeDirectory()
-        lock.unlock()
+        let oldDir = lock.withLock { () -> URL in
+            let prev = directoryURL
+            entries.removeAll()
+            totalBytes = 0
+            directoryURL = Self.makeDirectory()
+            return prev
+        }
         try? FileManager.default.removeItem(at: oldDir)
     }
 
@@ -108,10 +162,8 @@ final class CaptureFrameStore: @unchecked Sendable {
 
     /// Decodes a `SelectedImage` (full `CGImage` + strip thumbnail) at `poolIndex` from disk.
     func loadSelectedImage(at poolIndex: Int) throws -> SelectedImage {
-        guard let url = url(for: poolIndex),
-              let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
-            throw ImageLoadError.decodeFailed
-        }
+        guard let url = url(for: poolIndex) else { throw ImageLoadError.decodeFailed }
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
         return try ImageDecoder.decode(data)
     }
 
@@ -123,15 +175,15 @@ final class CaptureFrameStore: @unchecked Sendable {
         let limit = min(max(1, maxConcurrency), indices.count)
         let slots = await withTaskGroup(of: (Int, Result<SelectedImage, Error>).self) { group in
             for pos in 0..<limit {
-                let poolIdx = indices[pos]
-                group.addTask(priority: .userInitiated) { [self] in (pos, self.decodeResult(poolIndex: poolIdx)) }
+                group.addTask(priority: .userInitiated) { [self] in (pos, self.decodeResult(poolIndex: indices[pos])) }
             }
             var next = limit, buffer = [Result<SelectedImage, Error>?](repeating: nil, count: indices.count)
             for await (pos, outcome) in group {
                 buffer[pos] = outcome
                 if next < indices.count {
-                    let submitPos = next, poolIdx = indices[submitPos]; next += 1
-                    group.addTask(priority: .userInitiated) { [self] in (submitPos, self.decodeResult(poolIndex: poolIdx)) }
+                    let submitPos = next
+                    next += 1
+                    group.addTask(priority: .userInitiated) { [self] in (submitPos, self.decodeResult(poolIndex: indices[submitPos])) }
                 }
             }
             return buffer
@@ -180,27 +232,18 @@ final class CaptureFrameStore: @unchecked Sendable {
     /// consists of outlier frames the lower-median chrome profile may still be dominated by
     /// outliers; Layer 3 full-resolution `StitchGraphResolver` serves as the final safeguard.
     static func trimmedSessionEndCount(signatures: [[Float]], gridSize: Int = 64) -> Int {
-        guard signatures.count >= 4, gridSize >= 16,
-              signatures.allSatisfy({ $0.count == gridSize * gridSize }) else {
+        guard signatures.count >= 4, gridSize >= 16, signatures.allSatisfy({ $0.count == gridSize * gridSize }) else {
             return signatures.count
         }
         let profile = chromeMedianProfile(signatures: signatures, gridSize: gridSize)
         let diffs = signatures.map { chromeDiff(from: $0, profile: profile, gridSize: gridSize) }
         let sorted = diffs.sorted()
-        let medianDiff = sorted[(sorted.count - 1) / 2]
-        let outlierThreshold = max(0.085, medianDiff * 2.5 + 0.03)
-
-        var end = signatures.count
-        var trimmedAny = false
-        while end > 2 {
-            let idx = end - 1
-            if diffs[idx] > outlierThreshold,
-               !isDenseVerticalScroll(prev: signatures[idx - 1], curr: signatures[idx], gridSize: gridSize) {
-                end -= 1
-                trimmedAny = true
-            } else {
-                break
-            }
+        let outlierThreshold = max(0.085, sorted[(sorted.count - 1) / 2] * 2.5 + 0.03)
+        var end = signatures.count, trimmedAny = false
+        while end > 2, diffs[end - 1] > outlierThreshold,
+              !isDenseVerticalScroll(prev: signatures[end - 2], curr: signatures[end - 1], gridSize: gridSize) {
+            end -= 1
+            trimmedAny = true
         }
         if trimmedAny, end > 2 {
             let idx = end - 1
@@ -212,29 +255,23 @@ final class CaptureFrameStore: @unchecked Sendable {
         return end >= 2 ? end : signatures.count
     }
 
-    private static func chromeRowRanges(gridSize: Int) -> (top: Range<Int>, bottom: Range<Int>) {
-        let topStart = max(0, gridSize * 3 / 64)
-        let topEnd = min(gridSize, max(topStart + 1, gridSize * 9 / 64))
-        let botStart = max(0, gridSize * 55 / 64)
-        let botEnd = min(gridSize, max(botStart + 1, gridSize * 61 / 64))
-        return (topStart..<topEnd, botStart..<botEnd)
+    private static func chromeRows(gridSize: Int) -> [Int] {
+        let t0 = max(0, gridSize * 3 / 64), b0 = max(0, gridSize * 55 / 64)
+        return Array(t0..<min(gridSize, max(t0 + 1, gridSize * 9 / 64)))
+            + Array(b0..<min(gridSize, max(b0 + 1, gridSize * 61 / 64)))
     }
 
     private static func chromeMedianProfile(signatures: [[Float]], gridSize: Int) -> [Float] {
-        let ranges = chromeRowRanges(gridSize: gridSize)
-        let total = (ranges.top.count + ranges.bottom.count) * gridSize
-        var profile = [Float](repeating: 0, count: total)
+        let rows = chromeRows(gridSize: gridSize)
+        var profile = [Float](repeating: 0, count: rows.count * gridSize)
         var scratch = [Float](repeating: 0, count: signatures.count)
         var outIdx = 0
-        for range in [ranges.top, ranges.bottom] {
-            for row in range {
-                let base = row * gridSize
-                for col in 0..<gridSize {
-                    let px = base + col
-                    for i in signatures.indices { scratch[i] = signatures[i][px] }
-                    profile[outIdx] = lowerMedian(&scratch)
-                    outIdx += 1
-                }
+        for row in rows {
+            for col in 0..<gridSize {
+                let px = row * gridSize + col
+                for i in signatures.indices { scratch[i] = signatures[i][px] }
+                profile[outIdx] = lowerMedian(&scratch)
+                outIdx += 1
             }
         }
         return profile
@@ -247,63 +284,46 @@ final class CaptureFrameStore: @unchecked Sendable {
             let pivot = values[lo + (hi - lo) / 2]
             var lt = lo, i = lo, gt = hi
             while i <= gt {
-                let v = values[i]
-                if v < pivot { values.swapAt(lt, i); lt += 1; i += 1 }
-                else if v > pivot { values.swapAt(i, gt); gt -= 1 }
+                if values[i] < pivot { values.swapAt(lt, i); lt += 1; i += 1 }
+                else if values[i] > pivot { values.swapAt(i, gt); gt -= 1 }
                 else { i += 1 }
             }
-            if target < lt { hi = lt - 1 }
-            else if target > gt { lo = gt + 1 }
-            else { return values[target] }
+            if target < lt { hi = lt - 1 } else if target > gt { lo = gt + 1 } else { return values[target] }
         }
         return values[lo]
     }
 
     private static func chromeDiff(from signature: [Float], profile: [Float], gridSize: Int) -> Float {
-        let ranges = chromeRowRanges(gridSize: gridSize)
-        var sum: Float = 0
-        var outIdx = 0
-        for range in [ranges.top, ranges.bottom] {
-            for row in range {
-                let base = row * gridSize
-                for col in 0..<gridSize {
-                    sum += abs(signature[base + col] - profile[outIdx])
-                    outIdx += 1
-                }
+        var sum: Float = 0, outIdx = 0
+        for row in chromeRows(gridSize: gridSize) {
+            for col in 0..<gridSize {
+                sum += abs(signature[row * gridSize + col] - profile[outIdx])
+                outIdx += 1
             }
         }
         return outIdx > 0 ? sum / Float(outIdx) : 0
     }
 
     private static func chromeDiff(_ a: [Float], _ b: [Float], gridSize: Int) -> Float {
-        let ranges = chromeRowRanges(gridSize: gridSize)
+        let rows = chromeRows(gridSize: gridSize)
         var sum: Float = 0
-        var count = 0
-        for range in [ranges.top, ranges.bottom] {
-            for row in range {
-                let base = row * gridSize
-                for col in 0..<gridSize { sum += abs(a[base + col] - b[base + col]) }
-                count += gridSize
-            }
+        for row in rows {
+            let base = row * gridSize
+            for col in 0..<gridSize { sum += abs(a[base + col] - b[base + col]) }
         }
-        return count > 0 ? sum / Float(count) : 0
+        return rows.isEmpty ? 0 : sum / Float(rows.count * gridSize)
     }
 
     private static func activeBandDiff(_ a: [Float], _ b: [Float], gridSize: Int) -> Float {
-        let startRow = gridSize / 8
-        let endRow = gridSize - startRow
-        let startIdx = startRow * gridSize
-        let endIdx = endRow * gridSize
-        let count = endIdx - startIdx
-        guard count > 0 else { return 0 }
+        let startIdx = (gridSize / 8) * gridSize, endIdx = (gridSize - gridSize / 8) * gridSize
+        guard endIdx > startIdx else { return 0 }
         var sum: Float = 0
         for i in startIdx..<endIdx { sum += abs(a[i] - b[i]) }
-        return sum / Float(count)
+        return sum / Float(endIdx - startIdx)
     }
 
     private static func isDenseVerticalScroll(prev: [Float], curr: [Float], gridSize: Int) -> Bool {
-        let startRow = gridSize / 8
-        let rowCount = gridSize - 2 * startRow
+        let startRow = gridSize / 8, rowCount = gridSize - 2 * startRow
         let maxShift = min(rowCount / 2, 24)
         guard maxShift >= 1 else { return false }
         let zeroLag = activeBandDiff(prev, curr, gridSize: gridSize)
@@ -326,54 +346,41 @@ final class CaptureFrameStore: @unchecked Sendable {
                 for i in 0..<count { sum += abs(a[aBase + i] - b[bBase + i]) }
                 best = min(best, sum / Float(count))
             }
-            if s < maxShift {
-                let halfRows = rowCount - s - 1
-                if halfRows > 0 {
-                    let count = halfRows * width
-                    var sum: Float = 0
-                    for i in 0..<count {
-                        let blended = 0.5 * (b[bBase + i] + b[bBase + width + i])
-                        sum += abs(a[aBase + i] - blended)
-                    }
-                    best = min(best, sum / Float(count))
-                }
+            if s < maxShift, rowCount - s - 1 > 0 {
+                let count = (rowCount - s - 1) * width
+                var sum: Float = 0
+                for i in 0..<count { sum += abs(a[aBase + i] - 0.5 * (b[bBase + i] + b[bBase + width + i])) }
+                best = min(best, sum / Float(count))
             }
         }
         return best
     }
 
     private func url(for poolIndex: Int) -> URL? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard entries.indices.contains(poolIndex) else { return nil }
-        return entries[poolIndex].fileURL
+        lock.withLock { entries.indices.contains(poolIndex) ? entries[poolIndex].fileURL : nil }
     }
 
     private static func makeDirectory() -> URL {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("PostShotCapture-\(UUID().uuidString)", isDirectory: true)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("PostShotCapture-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
 
     private static func makeThumbnailCGImage(from data: Data, maxPixel: Int) -> CGImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        let options: [CFString: Any] = [
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixel,
-        ]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        ] as CFDictionary)
     }
 
     private static func signature(from image: CGImage, size: Int = 64) -> [Float]? {
         var gray = [UInt8](repeating: 0, count: size * size)
         let ok: Bool = gray.withUnsafeMutableBytes { ptr in
             guard let ctx = CGContext(
-                data: ptr.baseAddress, width: size, height: size,
-                bitsPerComponent: 8, bytesPerRow: size,
-                space: CGColorSpaceCreateDeviceGray(),
-                bitmapInfo: CGImageAlphaInfo.none.rawValue
+                data: ptr.baseAddress, width: size, height: size, bitsPerComponent: 8,
+                bytesPerRow: size, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
             ) else { return false }
             ctx.interpolationQuality = .medium
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: size, height: size))

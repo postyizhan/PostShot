@@ -47,6 +47,18 @@ struct CaptureFramePreviewSheet: View {
         .task(id: currentIndex) {
             await loadVisibleWindow(around: currentIndex)
         }
+        .onChange(of: previews.count) { _, newCount in
+            if newCount == 0 {
+                dismiss()
+            } else {
+                let maxIndex = newCount - 1
+                if currentIndex > maxIndex {
+                    currentIndex = maxIndex
+                } else if currentIndex < 0 {
+                    currentIndex = 0
+                }
+            }
+        }
     }
 
     private var topGlassBar: some View {
@@ -74,10 +86,12 @@ struct CaptureFramePreviewSheet: View {
 
     private func loadVisibleWindow(around center: Int) async {
         guard !previews.isEmpty else { return }
-        let targets = [center, center - 1, center + 1].filter { previews.indices.contains($0) }
-        let keepPoolIndices = Set(
-            (max(0, center - 3)...min(previews.count - 1, center + 3)).map { previews[$0].poolIndex }
-        )
+        let safeCenter = min(max(0, center), previews.count - 1)
+        let lo = max(0, safeCenter - 3)
+        let hi = min(previews.count - 1, safeCenter + 3)
+        guard lo <= hi else { return }
+        let targets = [safeCenter, safeCenter - 1, safeCenter + 1].filter { previews.indices.contains($0) }
+        let keepPoolIndices = Set((lo...hi).map { previews[$0].poolIndex })
         loadedImages = loadedImages.filter { keepPoolIndices.contains($0.key) }
 
         for idx in targets {
