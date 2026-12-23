@@ -14,7 +14,8 @@ final class ChatAvatarAndAutoRedactTests: XCTestCase {
         darkMode: Bool,
         leftAvatars: [CGRect],
         rightAvatars: [CGRect],
-        interiorBubbles: [CGRect] = []
+        interiorBubbles: [CGRect] = [],
+        sharpSquareAvatars: Bool = false
     ) -> CGImage {
         let cs = CGColorSpace(name: CGColorSpace.sRGB)!
         let ctx = CGContext(
@@ -29,7 +30,7 @@ final class ChatAvatarAndAutoRedactTests: XCTestCase {
         }
         ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
 
-        func drawAvatar(_ normRect: CGRect, circular: Bool, hue: (CGFloat, CGFloat, CGFloat)) {
+        func drawAvatar(_ normRect: CGRect, circular: Bool, hue: (CGFloat, CGFloat, CGFloat), sharpSquare: Bool = false) {
             let r = CGRect(
                 x: normRect.minX * CGFloat(width),
                 y: CGFloat(height) - normRect.maxY * CGFloat(height),
@@ -37,7 +38,9 @@ final class ChatAvatarAndAutoRedactTests: XCTestCase {
                 height: normRect.height * CGFloat(height)
             )
             ctx.saveGState()
-            if circular {
+            if sharpSquare {
+                ctx.addRect(r)
+            } else if circular {
                 ctx.addEllipse(in: r)
             } else {
                 ctx.addPath(CGPath(roundedRect: r, cornerWidth: 8, cornerHeight: 8, transform: nil))
@@ -51,10 +54,10 @@ final class ChatAvatarAndAutoRedactTests: XCTestCase {
         }
 
         for (idx, rect) in leftAvatars.enumerated() {
-            drawAvatar(rect, circular: idx.isMultiple(of: 2), hue: (0.25, 0.58, 0.86))
+            drawAvatar(rect, circular: idx.isMultiple(of: 2), hue: (0.25, 0.58, 0.86), sharpSquare: sharpSquareAvatars)
         }
         for (idx, rect) in rightAvatars.enumerated() {
-            drawAvatar(rect, circular: idx.isMultiple(of: 2), hue: (0.85, 0.42, 0.30))
+            drawAvatar(rect, circular: idx.isMultiple(of: 2), hue: (0.85, 0.42, 0.30), sharpSquare: sharpSquareAvatars)
         }
         for bubble in interiorBubbles {
             let r = CGRect(
@@ -258,5 +261,89 @@ final class ChatAvatarAndAutoRedactTests: XCTestCase {
         XCTAssertFalse(PersonalNameDetector.isPlausibleChineseName("微信"))
         XCTAssertFalse(PersonalNameDetector.isPlausibleEnglishName("Agent"))
         XCTAssertTrue(PersonalNameDetector.isPlausibleEnglishName("Tim Cook"))
+    }
+
+    // MARK: - Context-Gated WeChat Group Nicknames, Top Titles & Single-Avatar Fallback
+
+    func testWeChatGroupChatDetectsLeftNicknamesAndIgnoresBubbles() {
+        let avatar1 = CGRect(x: 0.04, y: 0.20, width: 0.10, height: 0.05)
+        let avatar2 = CGRect(x: 0.04, y: 0.42, width: 0.10, height: 0.05)
+        let entries: [RedactOCREntry] = [
+            RedactOCREntry(text: "产品经理小王", rect: CGRect(x: 0.16, y: 0.195, width: 0.22, height: 0.018), candidate: nil, bandY: 0, bandHeight: 1000),
+            RedactOCREntry(text: "今天三点开会讨论需求", rect: CGRect(x: 0.16, y: 0.222, width: 0.48, height: 0.022), candidate: nil, bandY: 0, bandHeight: 1000),
+            RedactOCREntry(text: "Alice_Dev", rect: CGRect(x: 0.16, y: 0.415, width: 0.18, height: 0.018), candidate: nil, bandY: 0, bandHeight: 1000),
+            RedactOCREntry(text: "好的，我先整理好接口文档。", rect: CGRect(x: 0.16, y: 0.443, width: 0.56, height: 0.022), candidate: nil, bandY: 0, bandHeight: 1000),
+        ]
+
+        let hits = AutoRedactTextClassifier.detectNicknameRegions(
+            from: entries,
+            avatarRects: [avatar1, avatar2],
+            imageWidth: 1080,
+            imageHeight: 2400,
+            resolveSubRect: { entry, _ in entry.rect }
+        )
+        XCTAssertEqual(hits.map(\.matchedText), ["产品经理小王", "Alice_Dev"])
+    }
+
+    func testTopChatTitleSupportsFullAndNavBarOnlyHeadersWhenChatContextExists() {
+        let chatAvatar = CGRect(x: 0.04, y: 0.30, width: 0.10, height: 0.05)
+        let fullHeaderEntry = RedactOCREntry(
+            text: "张三", rect: CGRect(x: 0.42, y: 0.068, width: 0.16, height: 0.018),
+            candidate: nil, bandY: 0, bandHeight: 2400
+        )
+        let navOnlyEntry = RedactOCREntry(
+            text: "张三", rect: CGRect(x: 0.42, y: 0.024, width: 0.16, height: 0.018),
+            candidate: nil, bandY: 0, bandHeight: 2400
+        )
+
+        let fullHits = AutoRedactTextClassifier.detectNicknameRegions(
+            from: [fullHeaderEntry],
+            avatarRects: [chatAvatar],
+            imageWidth: 1080,
+            imageHeight: 2400,
+            resolveSubRect: { entry, _ in entry.rect }
+        )
+        let navOnlyHits = AutoRedactTextClassifier.detectNicknameRegions(
+            from: [navOnlyEntry],
+            avatarRects: [chatAvatar],
+            imageWidth: 1080,
+            imageHeight: 2400,
+            resolveSubRect: { entry, _ in entry.rect }
+        )
+        XCTAssertEqual(fullHits.map(\.matchedText), ["张三"])
+        XCTAssertEqual(navOnlyHits.map(\.matchedText), ["张三"])
+    }
+
+    func testNonChatPageTitlesAreRejectedWithoutChatContext() {
+        for title in ["设置", "账单详情", "订单确认", "通用"] {
+            let entry = RedactOCREntry(
+                text: title, rect: CGRect(x: 0.40, y: 0.068, width: 0.20, height: 0.018),
+                candidate: nil, bandY: 0, bandHeight: 2400
+            )
+            let hits = AutoRedactTextClassifier.detectNicknameRegions(
+                from: [entry],
+                avatarRects: [],
+                imageWidth: 1080,
+                imageHeight: 2400,
+                resolveSubRect: { entry, _ in entry.rect }
+            )
+            XCTAssertTrue(hits.isEmpty, "Non-chat title '\(title)' should not be tagged as nickname")
+        }
+    }
+
+    func testSingleSquareAvatarAndAvatarWithMisalignedDistractorArePreserved() {
+        let realAvatar = CGRect(x: 0.04, y: 0.30, width: 0.10, height: 0.05)
+        let singleImg = makeSyntheticChatImage(
+            darkMode: false, leftAvatars: [realAvatar], rightAvatars: [], sharpSquareAvatars: true
+        )
+        let singleDetected = ChatAvatarDetector.detectAvatars(in: singleImg)
+        XCTAssertEqual(singleDetected.count, 1)
+        XCTAssertTrue(singleDetected[0].contains(CGPoint(x: realAvatar.midX, y: realAvatar.midY)))
+
+        let distractor = CGRect(x: 0.075, y: 0.62, width: 0.065, height: 0.0325)
+        let mixedImg = makeSyntheticChatImage(darkMode: false, leftAvatars: [realAvatar, distractor], rightAvatars: [])
+        let mixedDetected = ChatAvatarDetector.detectAvatars(in: mixedImg)
+        XCTAssertEqual(mixedDetected.count, 1)
+        XCTAssertTrue(mixedDetected[0].contains(CGPoint(x: realAvatar.midX, y: realAvatar.midY)))
     }
 }

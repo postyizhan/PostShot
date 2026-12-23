@@ -306,10 +306,7 @@ private extension ChatAvatarDetector {
     static func applyColumnConsensus(_ candidates: [Candidate]) -> [Candidate] {
         guard !candidates.isEmpty else { return [] }
         if candidates.count == 1 {
-            let only = candidates[0]
-            return ((0.85...1.18).contains(only.aspect)
-                && (0.64...0.99).contains(only.fillRatio)
-                && only.minQuadFill >= 0.48) ? [only] : []
+            return isStrictSingleAvatar(candidates[0]) ? [candidates[0]] : []
         }
 
         var bestCluster: [Candidate] = []
@@ -322,7 +319,25 @@ private extension ChatAvatarDetector {
             }
             if cluster.count > bestCluster.count { bestCluster = cluster }
         }
-        return bestCluster.count >= 2 ? bestCluster : []
+        if bestCluster.count >= 2 { return bestCluster }
+
+        // Fall back to the highest-confidence isolated avatar when distractors exist in another column.
+        let strict = candidates.filter(isStrictSingleAvatar)
+        guard let bestSingle = strict.max(by: { singleAvatarScore($0) < singleAvatarScore($1) }) else {
+            return []
+        }
+        return [bestSingle]
+    }
+
+    private static func isStrictSingleAvatar(_ candidate: Candidate) -> Bool {
+        (0.85...1.18).contains(candidate.aspect)
+            && (0.64...1.0).contains(candidate.fillRatio)
+            && candidate.minQuadFill >= 0.48
+    }
+
+    private static func singleAvatarScore(_ candidate: Candidate) -> CGFloat {
+        let aspectPenalty = abs(1.0 - candidate.aspect)
+        return candidate.fillRatio + candidate.minQuadFill - aspectPenalty
     }
 
     static func expandAndClamp(_ rect: CGRect, fraction: CGFloat) -> CGRect {

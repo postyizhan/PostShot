@@ -19,6 +19,19 @@ struct RedactOCREntry {
     let bandHeight: Int
 }
 
+/// Lightweight layout context derived from detected chat avatar columns.
+struct ChatLayoutContext: Equatable, Sendable {
+    let leftAvatarCount: Int
+    let rightAvatarCount: Int
+    var hasChatAvatars: Bool { leftAvatarCount + rightAvatarCount > 0 }
+
+    static func from(avatarRects: [CGRect]) -> ChatLayoutContext {
+        let left = avatarRects.filter { $0.midX < 0.35 }.count
+        let right = avatarRects.filter { $0.midX > 0.65 }.count
+        return ChatLayoutContext(leftAvatarCount: left, rightAvatarCount: right)
+    }
+}
+
 /// Pure text classification, checksum validation, role-badge stripping, and bidirectional nickname rules.
 enum AutoRedactTextClassifier {
 
@@ -135,7 +148,7 @@ enum AutoRedactTextClassifier {
         }
     }
 
-    /// Extracts bidirectional speaker nicknames (skipping role badges) and width-normalized top chat titles.
+    /// Extracts bidirectional speaker nicknames (QQ role badges + WeChat group names) and context-gated top titles.
     static func detectNicknameRegions(
         from entries: [RedactOCREntry],
         avatarRects: [CGRect],
@@ -143,15 +156,22 @@ enum AutoRedactTextClassifier {
         imageHeight: Int,
         resolveSubRect: (RedactOCREntry, Range<String.Index>) -> CGRect
     ) -> [AutoRedactRegion] {
+        let context = ChatLayoutContext.from(avatarRects: avatarRects)
         var results: [AutoRedactRegion] = []
         for avatar in avatarRects {
-            if let hit = bestSpeakerNickname(for: avatar, in: entries) {
+            if let hit = bestSpeakerNickname(for: avatar, in: entries, context: context) {
                 let rect = resolveSubRect(hit.entry, hit.range)
                 let label = String(hit.entry.text[hit.range])
                 results.append(AutoRedactRegion(category: .nickname, normalizedRect: rect, matchedText: label))
             }
         }
-        for entry in entries where isTopChatTitleBand(entry.rect, text: entry.text, imageWidth: imageWidth, imageHeight: imageHeight) {
+        for entry in entries where isTopChatTitleBand(
+            entry.rect,
+            text: entry.text,
+            imageWidth: imageWidth,
+            imageHeight: imageHeight,
+            hasChatAvatars: context.hasChatAvatars
+        ) {
             if let range = nicknameRangeStrippingRoleBadge(in: entry.text) {
                 let rect = resolveSubRect(entry, range)
                 results.append(AutoRedactRegion(category: .nickname, normalizedRect: rect, matchedText: String(entry.text[range])))
@@ -160,20 +180,30 @@ enum AutoRedactTextClassifier {
         return results
     }
 
-    /// Detects centered top navigation-bar chat titles using image width as the unit (invariant to long-stitch height).
-    static func isTopChatTitleBand(_ rect: CGRect, text: String, imageWidth: Int, imageHeight: Int) -> Bool {
+    /// Detects centered top navigation-bar chat titles across both `full` and `navBarOnly` header modes.
+    static func isTopChatTitleBand(
+        _ rect: CGRect,
+        text: String,
+        imageWidth: Int,
+        imageHeight: Int,
+        hasChatAvatars: Bool = false
+    ) -> Bool {
         guard imageWidth > 0, imageHeight > 0 else { return false }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (2...24).contains(trimmed.count),
               !isRoleBadgeOnly(trimmed),
               !isNonNicknameSystemText(trimmed),
+              !isNonChatPageTitle(trimmed),
               classifySensitiveText(trimmed) == nil else {
+            return false
+        }
+        if !hasChatAvatars && !hasExplicitChatTitleIndicator(trimmed) {
             return false
         }
         let aspect = CGFloat(imageHeight) / CGFloat(imageWidth)
         let yInWidths = rect.midY * aspect
         let hInWidths = rect.height * aspect
-        return (0.095...0.275).contains(yInWidths)
+        return (0.030...0.275).contains(yInWidths)
             && (0.28...0.72).contains(rect.midX)
             && rect.width <= 0.56
             && hInWidths <= 0.10
@@ -267,9 +297,27 @@ private extension AutoRedactTextClassifier {
         return sum % 10 == 0
     }
 
+    private static let nonChatPageTitles: Set<String> = [
+        "设置", "通用", "隐私", "隐私与安全性", "通知", "账单", "账单详情", "订单", "订单详情", "订单确认",
+        "支付", "支付成功", "付款成功", "搜索", "发现", "通讯录", "我的", "相册", "所有照片",
+        "详情", "更多", "帮助", "关于", "首页", "Settings", "General", "Privacy", "Details", "Search"
+    ]
+
+    private static let explicitChatSuffixes = ["群", "交流群", "工作群", "讨论组", "聊天", "频道"]
+
+    static func isNonChatPageTitle(_ text: String) -> Bool {
+        nonChatPageTitles.contains(text)
+    }
+
+    static func hasExplicitChatTitleIndicator(_ text: String) -> Bool {
+        if explicitChatSuffixes.contains(where: text.hasSuffix) { return true }
+        return text.range(of: #"[（(]\d{1,5}[)）]$"#, options: .regularExpression) != nil
+    }
+
     static func bestSpeakerNickname(
         for avatar: CGRect,
-        in entries: [RedactOCREntry]
+        in entries: [RedactOCREntry],
+        context: ChatLayoutContext
     ) -> (entry: RedactOCREntry, range: Range<String.Index>)? {
         let isLeft = avatar.midX < 0.35
         let isRight = avatar.midX > 0.65
@@ -294,11 +342,38 @@ private extension AutoRedactTextClassifier {
             let nick = String(entry.text[range])
             guard !isNonNicknameSystemText(nick), classifySensitiveText(nick) == nil else { continue }
             let strippedInlineBadge = entry.text[range].count < trimmed.count
-            let hasRoleBadge = sawRoleBadge || strippedInlineBadge
-            guard hasRoleBadge else { continue }
-            return (entry, range)
+            if sawRoleBadge || strippedInlineBadge { return (entry, range) }
+            if isLeft, context.hasChatAvatars,
+               isWeChatGroupNickname(entry: entry, nickname: nick, avatar: avatar, allEntries: entries) {
+                return (entry, range)
+            }
         }
         return nil
+    }
+
+    private static func isWeChatGroupNickname(
+        entry: RedactOCREntry,
+        nickname: String,
+        avatar: CGRect,
+        allEntries: [RedactOCREntry]
+    ) -> Bool {
+        let sentencePunctuation = CharacterSet(charactersIn: "，。！？；：|、")
+        guard (1...20).contains(nickname.count),
+              nickname.unicodeScalars.allSatisfy({ !sentencePunctuation.contains($0) }),
+              entry.rect.minY <= avatar.minY + avatar.height * 0.25,
+              entry.rect.midY <= avatar.minY + avatar.height * 0.45,
+              entry.rect.height <= max(avatar.height * 0.62, 0.030),
+              entry.rect.width <= 0.45 else {
+            return false
+        }
+        let sitsAboveMid = entry.rect.midY <= avatar.minY + avatar.height * 0.32
+        let hasBubbleBelow = allEntries.contains { other in
+            guard other.rect != entry.rect else { return false }
+            return other.rect.minY >= entry.rect.maxY - avatar.height * 0.10
+                && other.rect.minY <= avatar.maxY + avatar.height * 0.90
+                && other.rect.minX >= avatar.maxX - 0.02
+        }
+        return sitsAboveMid || hasBubbleBelow
     }
 
     static func isRightOf(avatar: CGRect, textRect: CGRect) -> Bool {
