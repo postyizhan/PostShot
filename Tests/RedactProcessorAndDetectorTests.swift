@@ -102,27 +102,32 @@ final class RedactProcessorAndDetectorTests: XCTestCase {
         let leftText = CGRect(x: 0.01, y: 0.255, width: 0.03, height: 0.03)
         let farBelowText = CGRect(x: 0.18, y: 0.65, width: 0.18, height: 0.03)
 
+        // Role-badged group nicknames match reliably.
         XCTAssertTrue(AutoRedactDetector.isAvatarAdjacentNickname(
-            textRect: adjacentText, avatarRects: [avatar], text: "张三"
+            textRect: adjacentText, avatarRects: [avatar], text: "LV17 管理员 斑夏"
         ))
         XCTAssertTrue(AutoRedactDetector.isAvatarAdjacentNickname(
-            textRect: adjacentText, avatarRects: [avatar], text: "Alice_Chen"
+            textRect: adjacentText, avatarRects: [avatar], text: "群主 Alice_Chen"
         ))
 
+        // Unbadged text beside an avatar is rejected to avoid false positives on DM bubbles.
         XCTAssertFalse(AutoRedactDetector.isAvatarAdjacentNickname(
-            textRect: adjacentText, avatarRects: [], text: "张三"
+            textRect: adjacentText, avatarRects: [avatar], text: "张三"
         ))
         XCTAssertFalse(AutoRedactDetector.isAvatarAdjacentNickname(
-            textRect: leftText, avatarRects: [avatar], text: "张三"
+            textRect: adjacentText, avatarRects: [], text: "LV17 管理员 斑夏"
         ))
         XCTAssertFalse(AutoRedactDetector.isAvatarAdjacentNickname(
-            textRect: farBelowText, avatarRects: [avatar], text: "张三"
+            textRect: leftText, avatarRects: [avatar], text: "LV17 管理员 斑夏"
         ))
         XCTAssertFalse(AutoRedactDetector.isAvatarAdjacentNickname(
-            textRect: adjacentText, avatarRects: [avatar], text: "123456"
+            textRect: farBelowText, avatarRects: [avatar], text: "LV17 管理员 斑夏"
         ))
         XCTAssertFalse(AutoRedactDetector.isAvatarAdjacentNickname(
-            textRect: adjacentText, avatarRects: [avatar], text: "这是一段超过十八个字符的长消息正文内容"
+            textRect: adjacentText, avatarRects: [avatar], text: "LV17 123456"
+        ))
+        XCTAssertFalse(AutoRedactDetector.isAvatarAdjacentNickname(
+            textRect: adjacentText, avatarRects: [avatar], text: "LV17 这是一段超过十八个字符的长消息正文内容"
         ))
     }
 

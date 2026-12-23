@@ -4,11 +4,16 @@ import Foundation
 import OSLog
 import Vision
 
-/// Sensitive entity categories supported by on-device Vision auto-redaction.
+/// High-confidence sensitive entity categories supported by on-device auto-redaction.
 enum AutoRedactCategory: String, CaseIterable, Hashable, Identifiable, Sendable {
     case avatar = "头像"
+    case face = "人脸"
+    case name = "姓名"
     case nickname = "昵称"
     case phone = "手机号"
+    case email = "邮箱"
+    case idCard = "身份证号"
+    case bankCard = "银行卡号"
     case amount = "金额"
 
     var id: String { rawValue }
@@ -49,16 +54,10 @@ struct AutoRedactRegion: Identifiable, Equatable, Hashable, Sendable {
     }
 }
 
-/// Zero-dependency Apple Vision detector for avatars, nicknames, mobile numbers, and currency amounts.
+/// Zero-dependency on-device detector for chat avatars, human faces, nicknames, and sensitive text entities.
 enum AutoRedactDetector {
 
     private static let logger = Logger(subsystem: "com.postshot.app", category: "AutoRedactDetector")
-    private static let phoneRegex = try? NSRegularExpression(
-        pattern: #"(?<!\d)1[3-9]\d(?:[ -]?\d{4}){2}(?!\d)|(?<!\d)1[3-9]\d[ -]?\*{4}[ -]?\d{4}(?!\d)"#
-    )
-    private static let amountRegex = try? NSRegularExpression(
-        pattern: #"[¥￥$€]\s*\d[\d,]*(?:\.\d{1,2})?|(?<![\d.])\d[\d,]*(?:\.\d{1,2})?\s*(?:元|美元|港币)"#
-    )
 
     /// Converts Vision bottom-left normalized rect to top-down `[0, 1]` coordinates.
     static func topDownNormalizedRect(fromVisionRect rect: CGRect) -> CGRect {
@@ -71,30 +70,41 @@ enum AutoRedactDetector {
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
-    /// Classifies sensitive text snippets into `.phone`, `.amount`, or `nil`.
+    /// Classifies the highest-priority sensitive entity in `text`, or `nil` if none matches.
     static func classifySensitiveText(_ text: String) -> AutoRedactCategory? {
-        classifySensitiveMatch(in: text)?.category
+        AutoRedactTextClassifier.classifySensitiveText(text)
     }
 
-    /// Returns whether a short OCR label sits beside an avatar (or in a top chat title band) as a nickname.
+    /// Returns whether a short OCR label sits beside a left/right chat avatar as a nickname.
     static func isAvatarAdjacentNickname(
         textRect: CGRect,
         avatarRects: [CGRect],
         text: String
     ) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (1...18).contains(trimmed.count),
-              trimmed.unicodeScalars.contains(where: CharacterSet.letters.contains),
-              classifySensitiveText(trimmed) == nil else {
-            return false
-        }
-        if avatarRects.contains(where: { isText($0, adjacentToText: textRect) }) {
-            return true
-        }
-        return !avatarRects.isEmpty && isTopChatTitleBand(textRect, text: trimmed)
+        AutoRedactTextClassifier.isAvatarAdjacentNickname(textRect: textRect, avatarRects: avatarRects, text: text)
     }
 
-    /// Detects avatars, nicknames, phone numbers, and amounts asynchronously off the main thread.
+    /// Drops any `.face` region covered by a detected `.avatar` so photo avatars are never double-boxed.
+    static func filterFacesCoveredByAvatars(
+        faces: [AutoRedactRegion],
+        avatars: [AutoRedactRegion]
+    ) -> [AutoRedactRegion] {
+        guard !avatars.isEmpty else { return faces }
+        return faces.filter { face in
+            let fRect = face.normalizedRect
+            let center = CGPoint(x: fRect.midX, y: fRect.midY)
+            let fArea = fRect.width * fRect.height
+            return !avatars.contains { avatar in
+                let aRect = avatar.normalizedRect
+                if aRect.contains(center) { return true }
+                let inter = fRect.intersection(aRect)
+                guard !inter.isNull, !inter.isEmpty, fArea > 0 else { return false }
+                return (inter.width * inter.height) / fArea >= 0.35
+            }
+        }
+    }
+
+    /// Detects chat avatars, human faces, nicknames, phones, emails, ID cards, bank cards, and amounts.
     static func detectRegions(in cgImage: CGImage) async -> [AutoRedactRegion] {
         await detectRegionsAsync(in: cgImage)
     }
@@ -104,62 +114,17 @@ enum AutoRedactDetector {
 
 private extension AutoRedactDetector {
 
-    struct SensitiveMatch {
-        let category: AutoRedactCategory
-        let range: Range<String.Index>
-        let substring: String
-    }
-
-    struct OCREntry {
-        let text: String
-        let rect: CGRect
-        let candidate: RecognizedText?
-        let bandY: Int
-        let bandHeight: Int
-    }
-
-    static func classifySensitiveMatch(in text: String) -> SensitiveMatch? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let fullRange = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
-        if let match = phoneRegex?.firstMatch(in: trimmed, range: fullRange),
-           let swiftRange = Range(match.range, in: trimmed) {
-            return SensitiveMatch(category: .phone, range: swiftRange, substring: String(trimmed[swiftRange]))
-        }
-        if let match = amountRegex?.firstMatch(in: trimmed, range: fullRange),
-           let swiftRange = Range(match.range, in: trimmed) {
-            return SensitiveMatch(category: .amount, range: swiftRange, substring: String(trimmed[swiftRange]))
-        }
-        return nil
-    }
-
-    static func isText(_ avatar: CGRect, adjacentToText textRect: CGRect) -> Bool {
-        let minAllowedX = avatar.maxX - avatar.width * 0.2
-        let maxAllowedX = avatar.maxX + max(0.12, avatar.width * 2.0)
-        guard textRect.minX >= minAllowedX, textRect.minX <= maxAllowedX else { return false }
-        let verticalTolerance = max(avatar.height * 0.75, textRect.height * 1.4)
-        let sameBand = abs(textRect.midY - avatar.midY) <= verticalTolerance
-        let reasonableHeight = textRect.height <= max(avatar.height * 1.15, 0.08)
-        return sameBand && reasonableHeight
-    }
-
-    static func isTopChatTitleBand(_ textRect: CGRect, text: String) -> Bool {
-        guard text.count >= 2,
-              textRect.midY >= 0.045, textRect.midY <= 0.105,
-              textRect.midX >= 0.34, textRect.midX <= 0.66,
-              textRect.width <= 0.42, textRect.height <= 0.05 else {
-            return false
-        }
-        return true
-    }
-
     static func detectRegionsAsync(in cgImage: CGImage) async -> [AutoRedactRegion] {
         let width = cgImage.width, height = cgImage.height
         guard width > 0, height > 0 else { return [] }
-        let bands = verticalBands(width: width, height: height)
 
-        var avatarRegions: [AutoRedactRegion] = []
-        var textEntries: [OCREntry] = []
+        async let avatarRectsTask: [CGRect] = Task.detached(priority: .userInitiated) {
+            ChatAvatarDetector.detectAvatars(in: cgImage)
+        }.value
+
+        let bands = verticalBands(width: width, height: height)
+        var faceRegions: [AutoRedactRegion] = []
+        var textEntries: [RedactOCREntry] = []
 
         for band in bands {
             guard !Task.isCancelled else { return [] }
@@ -169,15 +134,28 @@ private extension AutoRedactDetector {
                 continue
             }
             let result = await scanBand(chunk, bandY: band.y, bandHeight: band.height, totalHeight: height)
-            avatarRegions.append(contentsOf: result.avatars)
+            faceRegions.append(contentsOf: result.faces)
             textEntries.append(contentsOf: result.texts)
         }
 
+        let detectedAvatarRects = await avatarRectsTask
         guard !Task.isCancelled else { return [] }
-        let uniqueAvatars = deduplicate(avatarRegions)
-        let avatarRects = uniqueAvatars.map(\.normalizedRect)
-        let sensitiveTexts = classifyEntries(textEntries, avatarRects: avatarRects, totalHeight: height)
-        return uniqueAvatars + deduplicate(sensitiveTexts)
+
+        let avatars = deduplicate(detectedAvatarRects.map {
+            AutoRedactRegion(category: .avatar, normalizedRect: $0)
+        })
+        let uniqueFaces = filterFacesCoveredByAvatars(
+            faces: deduplicate(faceRegions),
+            avatars: avatars
+        )
+        let avatarRects = avatars.map(\.normalizedRect)
+        let textRegions = extractTextRegions(
+            entries: textEntries,
+            avatarRects: avatarRects,
+            imageWidth: width,
+            imageHeight: height
+        )
+        return avatars + uniqueFaces + deduplicate(textRegions)
     }
 
     static func verticalBands(width: Int, height: Int) -> [(y: Int, height: Int)] {
@@ -201,7 +179,7 @@ private extension AutoRedactDetector {
         bandY: Int,
         bandHeight: Int,
         totalHeight: Int
-    ) async -> (avatars: [AutoRedactRegion], texts: [OCREntry]) {
+    ) async -> (faces: [AutoRedactRegion], texts: [RedactOCREntry]) {
         let faceRequest = DetectFaceRectanglesRequest()
         var textRequest = RecognizeTextRequest()
         textRequest.recognitionLanguages = [
@@ -216,21 +194,21 @@ private extension AutoRedactDetector {
         async let textResults = perform(configuredTextRequest, on: image, label: "Text recognition", bandY: bandY)
         let (faces, recognizedTexts) = await (faceResults, textResults)
 
-        let avatars: [AutoRedactRegion] = faces.compactMap { obs in
+        let faceRegions: [AutoRedactRegion] = faces.compactMap { obs in
             let local = topDownNormalizedRect(fromVisionRect: obs.boundingBox.cgRect)
-            let expanded = expandAvatarRect(local)
+            let expanded = expandFaceRect(local)
             let global = mapToGlobal(expanded, bandY: bandY, bandHeight: bandHeight, totalHeight: totalHeight)
             guard global.width > 0.005, global.height > 0.005 else { return nil }
-            return AutoRedactRegion(category: .avatar, normalizedRect: global)
+            return AutoRedactRegion(category: .face, normalizedRect: global)
         }
 
-        let texts: [OCREntry] = recognizedTexts.compactMap { obs in
+        let texts: [RedactOCREntry] = recognizedTexts.compactMap { obs in
             guard let top = obs.topCandidates(1).first else { return nil }
             let local = topDownNormalizedRect(fromVisionRect: obs.boundingBox.cgRect)
             let global = mapToGlobal(local, bandY: bandY, bandHeight: bandHeight, totalHeight: totalHeight)
-            return OCREntry(text: top.string, rect: global, candidate: top, bandY: bandY, bandHeight: bandHeight)
+            return RedactOCREntry(text: top.string, rect: global, candidate: top, bandY: bandY, bandHeight: bandHeight)
         }
-        return (avatars, texts)
+        return (faceRegions, texts)
     }
 
     static func perform<R: ImageProcessingRequest, T>(
@@ -251,37 +229,45 @@ private extension AutoRedactDetector {
         }
     }
 
-    static func classifyEntries(
-        _ entries: [OCREntry],
+    static func extractTextRegions(
+        entries: [RedactOCREntry],
         avatarRects: [CGRect],
-        totalHeight: Int
+        imageWidth: Int,
+        imageHeight: Int
     ) -> [AutoRedactRegion] {
         var results: [AutoRedactRegion] = []
+        let resolve: (RedactOCREntry, Range<String.Index>) -> CGRect = { entry, range in
+            subRect(for: entry, range: range, totalHeight: imageHeight)
+        }
         for entry in entries {
-            if let match = classifySensitiveMatch(in: entry.text) {
-                let rect = matchedSubRect(for: entry, match: match, totalHeight: totalHeight)
+            for match in AutoRedactTextClassifier.classifySensitiveMatches(in: entry.text) {
+                let rect = resolve(entry, match.range)
                 results.append(AutoRedactRegion(category: match.category, normalizedRect: rect, matchedText: match.substring))
-            } else if isAvatarAdjacentNickname(textRect: entry.rect, avatarRects: avatarRects, text: entry.text) {
-                let trimmed = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                results.append(AutoRedactRegion(category: .nickname, normalizedRect: entry.rect, matchedText: trimmed))
             }
         }
+        let nicknames = AutoRedactTextClassifier.detectNicknameRegions(
+            from: entries,
+            avatarRects: avatarRects,
+            imageWidth: imageWidth,
+            imageHeight: imageHeight,
+            resolveSubRect: resolve
+        )
+        results.append(contentsOf: nicknames)
         return results
     }
 
-    static func matchedSubRect(for entry: OCREntry, match: SensitiveMatch, totalHeight: Int) -> CGRect {
+    static func subRect(for entry: RedactOCREntry, range: Range<String.Index>, totalHeight: Int) -> CGRect {
         let trimmed = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let candidate = entry.candidate,
-              match.substring.count < trimmed.count,
-              let fullRange = entry.text.range(of: match.substring),
-              let box = candidate.boundingBox(for: fullRange) else {
+              entry.text[range].count < trimmed.count,
+              let box = candidate.boundingBox(for: range) else {
             return entry.rect
         }
         let local = topDownNormalizedRect(fromVisionRect: box.boundingBox.cgRect)
         return mapToGlobal(local, bandY: entry.bandY, bandHeight: entry.bandHeight, totalHeight: totalHeight)
     }
 
-    static func expandAvatarRect(_ rect: CGRect) -> CGRect {
+    static func expandFaceRect(_ rect: CGRect) -> CGRect {
         let expanded = rect.insetBy(dx: -rect.width * 0.25, dy: -rect.height * 0.25)
         let minX = min(1, max(0, expanded.minX))
         let minY = min(1, max(0, expanded.minY))
